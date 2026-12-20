@@ -1,0 +1,543 @@
+name: Modern Armor Automatic Builder
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download repository
+        uses: actions/checkout@v4
+
+      - name: Install Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
+
+      - name: Generate Modern Armor Project
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+          import textwrap
+
+          root = Path("ModernArmor")
+
+          def write(path, content):
+              file = root / path
+              file.parent.mkdir(parents=True, exist_ok=True)
+              file.write_text(
+                  textwrap.dedent(content).strip() + "\n",
+                  encoding="utf-8"
+              )
+              print("Created:", file)
+
+          def write_json(path, data):
+              write(
+                  path,
+                  json.dumps(data, ensure_ascii=False, indent=2)
+              )
+
+          write("settings.gradle", """
+          pluginManagement {
+              repositories {
+                  gradlePluginPortal()
+
+                  maven {
+                      url = 'https://maven.neoforged.net/releases'
+                  }
+              }
+          }
+
+          rootProject.name = 'ModernArmor'
+          """)
+
+          write("gradle.properties", """
+          org.gradle.jvmargs=-Xmx3G
+          org.gradle.daemon=false
+
+          minecraft_version=1.21.1
+          neo_version=21.1.172
+
+          mod_id=modernarmor
+          mod_name=Modern Armor
+          mod_version=0.1.0
+          mod_group_id=com.modernarmor
+          """)
+
+          write("build.gradle", """
+          plugins {
+              id 'java-library'
+              id 'net.neoforged.moddev' version '2.0.107'
+          }
+
+          version = mod_version
+          group = mod_group_id
+
+          base {
+              archivesName = mod_id
+          }
+
+          java {
+              toolchain {
+                  languageVersion = JavaLanguageVersion.of(21)
+              }
+          }
+
+          repositories {
+              mavenCentral()
+          }
+
+          neoForge {
+              version = project.neo_version
+
+              runs {
+                  client {
+                      client()
+                  }
+
+                  server {
+                      server()
+                      programArgument '--nogui'
+                  }
+              }
+
+              mods {
+                  modernarmor {
+                      sourceSet(sourceSets.main)
+                  }
+              }
+          }
+
+          tasks.withType(JavaCompile).configureEach {
+              options.encoding = 'UTF-8'
+          }
+          """)
+
+          write(
+              "src/main/resources/META-INF/neoforge.mods.toml",
+              """
+              modLoader="javafml"
+              loaderVersion="[4,)"
+              license="All Rights Reserved"
+
+              [[mods]]
+              modId="modernarmor"
+              version="0.1.0"
+              displayName="Modern Armor"
+              authors="Modern Armor Team"
+              description="Modern vehicles, fuel and equipment."
+
+              [[dependencies.modernarmor]]
+              modId="neoforge"
+              type="required"
+              versionRange="[21.1.172,)"
+              ordering="NONE"
+              side="BOTH"
+
+              [[dependencies.modernarmor]]
+              modId="minecraft"
+              type="required"
+              versionRange="[1.21.1,1.21.2)"
+              ordering="NONE"
+              side="BOTH"
+
+              [[dependencies.modernarmor]]
+              modId="geckolib"
+              type="optional"
+              versionRange="[4,5)"
+              ordering="AFTER"
+              side="BOTH"
+              """
+          )
+
+          java = "src/main/java/com/modernarmor/"
+          assets = "src/main/resources/assets/modernarmor/"
+
+          write(java + "ModernArmor.java", """
+          package com.modernarmor;
+
+          import net.neoforged.bus.api.IEventBus;
+          import net.neoforged.fml.common.Mod;
+
+          import com.mojang.logging.LogUtils;
+          import org.slf4j.Logger;
+
+          @Mod(ModernArmor.MOD_ID)
+          public final class ModernArmor {
+
+              public static final String MOD_ID = "modernarmor";
+
+              public static final Logger LOGGER =
+                      LogUtils.getLogger();
+
+              public ModernArmor(IEventBus eventBus) {
+
+                  ModItems.ITEMS.register(eventBus);
+
+                  ModTabs.TABS.register(eventBus);
+
+                  LOGGER.info("Modern Armor 0.1.0 loaded");
+              }
+          }
+          """)
+
+          items = [
+              (
+                  "empty_canister",
+                  "Пустая канистра",
+                  "Empty Canister",
+                  "bucket",
+                  16
+              ),
+              (
+                  "diesel_canister",
+                  "Канистра дизеля",
+                  "Diesel Canister",
+                  "lava_bucket",
+                  1
+              ),
+              (
+                  "gasoline_canister",
+                  "Канистра бензина",
+                  "Gasoline Canister",
+                  "water_bucket",
+                  1
+              ),
+              (
+                  "crude_oil_bucket",
+                  "Ведро сырой нефти",
+                  "Crude Oil Bucket",
+                  "milk_bucket",
+                  1
+              ),
+              (
+                  "repair_kit",
+                  "Ремонтный комплект",
+                  "Repair Kit",
+                  "iron_pickaxe",
+                  8
+              ),
+              (
+                  "steel_plate",
+                  "Стальная пластина",
+                  "Steel Plate",
+                  "iron_ingot",
+                  64
+              ),
+              (
+                  "armor_plate",
+                  "Бронированная пластина",
+                  "Armor Plate",
+                  "netherite_ingot",
+                  64
+              ),
+              (
+                  "electronics",
+                  "Электроника",
+                  "Electronics",
+                  "comparator",
+                  32
+              ),
+              (
+                  "battery",
+                  "Аккумулятор",
+                  "Battery",
+                  "redstone",
+                  4
+              ),
+              (
+                  "vehicle_engine",
+                  "Двигатель техники",
+                  "Vehicle Engine",
+                  "minecart",
+                  1
+              ),
+              (
+                  "vehicle_track",
+                  "Гусеница",
+                  "Vehicle Track",
+                  "chainmail_boots",
+                  16
+              ),
+              (
+                  "optical_module",
+                  "Оптический модуль",
+                  "Optical Module",
+                  "spyglass",
+                  8
+              ),
+              (
+                  "thermal_module",
+                  "Тепловизионный модуль",
+                  "Thermal Module",
+                  "ender_eye",
+                  8
+              ),
+              (
+                  "fuel_tank",
+                  "Топливный бак",
+                  "Fuel Tank",
+                  "cauldron",
+                  8
+              ),
+              (
+                  "drone_controller",
+                  "Пульт управления БПЛА",
+                  "Drone Controller",
+                  "compass",
+                  1
+              )
+          ]
+
+          item_code = """
+          package com.modernarmor;
+
+          import net.minecraft.world.item.Item;
+          import net.neoforged.neoforge.registries.DeferredItem;
+          import net.neoforged.neoforge.registries.DeferredRegister;
+
+          public final class ModItems {
+
+              public static final DeferredRegister.Items ITEMS =
+                  DeferredRegister.createItems(ModernArmor.MOD_ID);
+
+          """
+
+          for name, ru, en, texture, count in items:
+              item_code += f"""
+              public static final DeferredItem<Item> {name.upper()} =
+                  ITEMS.registerSimpleItem(
+                      "{name}",
+                      new Item.Properties().stacksTo({count})
+                  );
+              """
+
+          item_code += "\n}"
+
+          write(java + "ModItems.java", item_code)
+
+          tab_code = """
+          package com.modernarmor;
+
+          import net.minecraft.core.registries.Registries;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.world.item.CreativeModeTab;
+          import net.minecraft.world.item.ItemStack;
+
+          import net.neoforged.neoforge.registries.DeferredRegister;
+
+          import java.util.function.Supplier;
+
+          public final class ModTabs {
+
+              public static final DeferredRegister<CreativeModeTab> TABS =
+                  DeferredRegister.create(
+                      Registries.CREATIVE_MODE_TAB,
+                      ModernArmor.MOD_ID
+                  );
+
+              public static final Supplier<CreativeModeTab> MAIN_TAB =
+                  TABS.register("main_tab", () ->
+                      CreativeModeTab.builder()
+
+                      .title(Component.translatable(
+                          "itemGroup.modernarmor"
+                      ))
+
+                      .icon(() -> new ItemStack(
+                          ModItems.DIESEL_CANISTER.get()
+                      ))
+
+                      .displayItems((parameters, output) -> {
+          """
+
+          for name, ru, en, texture, count in items:
+              tab_code += (
+                  f"\n                output.accept("
+                  f"ModItems.{name.upper()}.get());"
+              )
+
+          tab_code += """
+                      })
+
+                      .build()
+                  );
+          }
+          """
+
+          write(java + "ModTabs.java", tab_code)
+
+          write(java + "vehicle/Leopard2A6Stats.java", """
+          package com.modernarmor.vehicle;
+
+          public final class Leopard2A6Stats {
+
+              public static final String NAME = "Leopard 2A6";
+
+              public static final float MAX_HEALTH = 1500F;
+
+              public static final int INVENTORY_SIZE = 84;
+
+              public static final int MAX_FUEL = 1200;
+
+              public static final int CREW_SIZE = 4;
+
+              public static final float MAX_SPEED = 65F;
+
+              public static final float REVERSE_SPEED = 30F;
+
+              public static final float MIN_ZOOM = 1F;
+
+              public static final float MAX_ZOOM = 16F;
+
+              public static final boolean THERMAL = true;
+
+              public static final boolean NIGHT_VISION = true;
+
+              public static final boolean HEADLIGHTS = true;
+
+              public static final String FUEL_TYPE = "diesel";
+
+              public enum CrewRole {
+                  DRIVER,
+                  GUNNER,
+                  COMMANDER,
+                  LOADER
+              }
+
+              public enum DamageModule {
+
+                  ENGINE(300),
+                  LEFT_TRACK(150),
+                  RIGHT_TRACK(150),
+                  TURRET(300),
+                  OPTICS(100),
+                  THERMAL_CAMERA(100),
+                  FUEL_TANK(200),
+                  HULL(1500);
+
+                  private final int maxHealth;
+
+                  DamageModule(int maxHealth) {
+                      this.maxHealth = maxHealth;
+                  }
+
+                  public int getMaxHealth() {
+                      return maxHealth;
+                  }
+              }
+
+              private Leopard2A6Stats() {}
+          }
+          """)
+
+          ru_lang = {
+              "itemGroup.modernarmor":
+                  "Modern Armor — Бронетехника",
+
+              "entity.modernarmor.leopard_2a6":
+                  "Leopard 2A6",
+
+              "modernarmor.fuel": "Топливо",
+              "modernarmor.health": "Прочность",
+              "modernarmor.engine": "Двигатель",
+              "modernarmor.thermal": "Тепловизор",
+              "modernarmor.inventory": "Инвентарь техники",
+              "modernarmor.driver": "Механик-водитель",
+              "modernarmor.gunner": "Наводчик",
+              "modernarmor.commander": "Командир",
+              "modernarmor.loader": "Заряжающий"
+          }
+
+          en_lang = {
+              "itemGroup.modernarmor":
+                  "Modern Armor",
+
+              "entity.modernarmor.leopard_2a6":
+                  "Leopard 2A6",
+
+              "modernarmor.fuel": "Fuel",
+              "modernarmor.health": "Health",
+              "modernarmor.engine": "Engine",
+              "modernarmor.thermal": "Thermal Vision",
+              "modernarmor.inventory": "Vehicle Inventory",
+              "modernarmor.driver": "Driver",
+              "modernarmor.gunner": "Gunner",
+              "modernarmor.commander": "Commander",
+              "modernarmor.loader": "Loader"
+          }
+
+          for name, ru, en, texture, count in items:
+
+              ru_lang[f"item.modernarmor.{name}"] = ru
+              en_lang[f"item.modernarmor.{name}"] = en
+
+              write_json(
+                  assets + f"models/item/{name}.json",
+                  {
+                      "parent": f"minecraft:item/{texture}"
+                  }
+              )
+
+          write_json(
+              assets + "lang/ru_ru.json",
+              ru_lang
+          )
+
+          write_json(
+              assets + "lang/en_us.json",
+              en_lang
+          )
+
+          write_json(
+              "src/main/resources/pack.mcmeta",
+              {
+                  "pack": {
+                      "pack_format": 34,
+                      "description": "Modern Armor Resources"
+                  }
+              }
+          )
+
+          print("================================")
+          print("MODERN ARMOR PROJECT GENERATED")
+          print("Minecraft 1.21.1")
+          print("NeoForge")
+          print("Version 0.1.0")
+          print("================================")
+          PY
+
+      - name: Create source archive
+        run: |
+          zip -r ModernArmor-Source.zip ModernArmor
+
+      - name: Upload source code
+        uses: actions/upload-artifact@v4
+        with:
+          name: ModernArmor-Source-Code
+          path: ModernArmor-Source.zip
+
+      - name: Build Modern Armor JAR
+        working-directory: ModernArmor
+        run: |
+          gradle build --no-daemon --stacktrace
+
+      - name: Upload finished JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: ModernArmor-1.21.1-NeoForge
+          path: ModernArmor/build/libs/*.jar
+          if-no-files-found: error
