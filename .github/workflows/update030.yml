@@ -1,0 +1,1654 @@
+name: Modern Armor 0.3.0 Combat Update
+
+on:
+  push:
+    paths:
+      - '.github/workflows/update030.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download repository
+        uses: actions/checkout@v4
+
+      - name: Install Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install texture libraries
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --only-binary=:all: Pillow PyYAML
+
+      - name: Load working Modern Armor 0.2.0
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import yaml
+          import subprocess
+          import sys
+
+          path = Path(".github/workflows/build.yml")
+
+          if not path.exists():
+              raise RuntimeError("Original build.yml not found")
+
+          workflow = yaml.safe_load(
+              path.read_text(encoding="utf-8")
+          )
+
+          steps = workflow["jobs"]["build"]["steps"]
+
+          for step in steps:
+
+              if step.get("name") == "Generate Modern Armor 0.2.0":
+
+                  lines = step["run"].splitlines()
+
+                  start = next(
+                      i for i, line in enumerate(lines)
+                      if "<<'PY'" in line
+                  )
+
+                  end = next(
+                      i for i in range(start + 1, len(lines))
+                      if lines[i].strip() == "PY"
+                  )
+
+                  generator = "\n".join(lines[start+1:end])
+
+                  Path("base_generator.py").write_text(
+                      generator,
+                      encoding="utf-8"
+                  )
+
+                  subprocess.run(
+                      [sys.executable, "base_generator.py"],
+                      check=True
+                  )
+
+                  break
+
+          else:
+              raise RuntimeError(
+                  "Cannot find Generate Modern Armor 0.2.0"
+              )
+
+          print("Modern Armor 0.2.0 successfully loaded")
+          PY
+
+      - name: Generate Modern Armor 0.3.0
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from PIL import Image, ImageDraw
+          import json
+          import textwrap
+
+          root = Path("ModernArmor")
+          java = root / "src/main/java/com/modernarmor"
+          res = root / "src/main/resources"
+          assets = res / "assets/modernarmor"
+
+          def write(path, content):
+              path = Path(path)
+              path.parent.mkdir(parents=True, exist_ok=True)
+              path.write_text(
+                  textwrap.dedent(content).strip() + "\n",
+                  encoding="utf-8"
+              )
+
+          def read(path):
+              return Path(path).read_text(encoding="utf-8")
+
+          def replace(path, old, new):
+              data = read(path)
+
+              if old not in data:
+                  raise RuntimeError(
+                      "Cannot find " + old + " in " + str(path)
+                  )
+
+              write(path, data.replace(old, new))
+
+          def append_class(path, extra):
+              data = read(path).rstrip()
+
+              if not data.endswith("}"):
+                  raise RuntimeError("Invalid Java file")
+
+              write(path, data[:-1] + "\n" + extra + "\n}")
+
+          def save_json(path, data):
+              write(
+                  path,
+                  json.dumps(
+                      data,
+                      ensure_ascii=False,
+                      indent=2
+                  )
+              )
+
+          # ==================================
+          # VERSION UPDATE
+          # ==================================
+
+          replace(
+              root / "gradle.properties",
+              "mod_version=0.2.0",
+              "mod_version=0.3.0"
+          )
+
+          replace(
+              res / "META-INF/neoforge.mods.toml",
+              'version="0.2.0"',
+              'version="0.3.0"'
+          )
+
+          replace(
+              java / "ModernArmor.java",
+              'LOGGER.info("Modern Armor 0.2.0 loaded!");',
+              '''
+              eventBus.addListener(TankNetwork::register);
+              LOGGER.info("Modern Armor 0.3.0 loaded!");
+              '''
+          )
+
+          # ==================================
+          # AMMUNITION
+          # ==================================
+
+          ammo = [
+              (
+                  "ap_shell",
+                  "Бронебойный снаряд",
+                  "AP Shell",
+                  "#3d8cff"
+              ),
+              (
+                  "he_shell",
+                  "Фугасный снаряд",
+                  "HE Shell",
+                  "#ffd044"
+              ),
+              (
+                  "heat_shell",
+                  "Кумулятивный снаряд",
+                  "HEAT Shell",
+                  "#eb4444"
+              ),
+              (
+                  "smoke_shell",
+                  "Дымовой снаряд",
+                  "Smoke Shell",
+                  "#e3e8eb"
+              ),
+              (
+                  "training_shell",
+                  "Учебный снаряд",
+                  "Training Shell",
+                  "#50d47a"
+              )
+          ]
+
+          extra = ""
+          outputs = ""
+
+          for name, ru, en, color in ammo:
+
+              extra += f"""
+              public static final DeferredItem<Item> {name.upper()} =
+                  ITEMS.registerSimpleItem(
+                      "{name}",
+                      new Item.Properties().stacksTo(16)
+                  );
+              """
+
+              outputs += (
+                  "\noutput.accept(ModItems."
+                  + name.upper()
+                  + ".get());"
+              )
+
+              image = Image.new(
+                  "RGBA",
+                  (64,64),
+                  (0,0,0,0)
+              )
+
+              d = ImageDraw.Draw(image)
+
+              def r(x1,y1,x2,y2,c):
+                  d.rectangle((x1,y1,x2,y2),fill=c)
+
+              outline = "#171a1d"
+
+              r(20,24,43,57,outline)
+              r(22,25,41,55,"#a18a4d")
+              r(23,26,26,54,"#d5b66a")
+              r(27,26,29,54,"#f0d78b")
+              r(38,26,41,54,"#6d5933")
+
+              r(18,54,45,60,outline)
+              r(20,55,43,58,"#bda05b")
+              r(21,55,30,56,"#e6ce84")
+
+              r(22,14,41,27,outline)
+              r(24,14,39,25,"#646d72")
+
+              d.polygon(
+                  [(22,15),(27,7),(30,3),
+                   (33,3),(36,7),(41,15)],
+                  fill=outline
+              )
+
+              d.polygon(
+                  [(25,15),(29,8),(31,5),
+                   (33,6),(38,15)],
+                  fill="#899499"
+              )
+
+              r(26,12,28,22,"#bec8ca")
+
+              r(23,19,40,24,outline)
+              r(24,20,39,23,color)
+
+              r(23,29,40,31,"#69552d")
+              r(24,36,39,43,"#433e30")
+              r(26,38,37,41,color)
+
+              image.save(
+                  assets / "textures/item" / (name + ".png")
+              )
+
+              save_json(
+                  assets / "models/item" / (name + ".json"),
+                  {
+                      "parent":"minecraft:item/generated",
+                      "textures":{
+                          "layer0":"modernarmor:item/"+name
+                      }
+                  }
+              )
+
+          append_class(java / "ModItems.java", extra)
+
+          replace(
+              java / "ModTabs.java",
+              "output.accept(ModItems.LEOPARD.get());",
+              "output.accept(ModItems.LEOPARD.get());"
+              + outputs
+          )
+
+          for lang in ("ru_ru","en_us"):
+
+              file = assets / "lang" / (lang+".json")
+              data = json.loads(read(file))
+
+              for name, ru, en, color in ammo:
+
+                  data["item.modernarmor."+name] = (
+                      ru if lang == "ru_ru" else en
+                  )
+
+              data["modernarmor.ammo_storage"] = (
+                  "Боекомплект Leopard 2A6"
+                  if lang == "ru_ru"
+                  else "Leopard 2A6 Ammunition"
+              )
+
+              save_json(file,data)
+
+          # ==================================
+          # NETWORK
+          # ==================================
+
+          write(java / "TankNetwork.java", """
+          package com.modernarmor;
+
+          import io.netty.buffer.ByteBuf;
+
+          import net.minecraft.network.codec.ByteBufCodecs;
+          import net.minecraft.network.codec.StreamCodec;
+
+          import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+
+          import net.minecraft.resources.ResourceLocation;
+
+          import net.minecraft.server.level.ServerPlayer;
+
+          import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+
+          public final class TankNetwork {
+
+              public record Action(int action)
+                  implements CustomPacketPayload {
+
+                  public static final Type<Action> TYPE =
+                      new Type<>(
+                          ResourceLocation.fromNamespaceAndPath(
+                              "modernarmor",
+                              "tank_action"
+                          )
+                      );
+
+                  public static final StreamCodec<ByteBuf, Action> CODEC =
+                      ByteBufCodecs.VAR_INT.map(
+                          Action::new,
+                          Action::action
+                      );
+
+                  @Override
+                  public Type<Action> type() {
+                      return TYPE;
+                  }
+              }
+
+              public static void register(
+                  RegisterPayloadHandlersEvent event
+              ) {
+
+                  event.registrar("1").playToServer(
+
+                      Action.TYPE,
+                      Action.CODEC,
+
+                      (payload, context) -> {
+
+                          context.enqueueWork(() -> {
+
+                              if (!(context.player()
+                                  instanceof ServerPlayer player)) {
+                                  return;
+                              }
+
+                              if (!(player.getVehicle()
+                                  instanceof LeopardEntity tank)) {
+                                  return;
+                              }
+
+                              if (!tank.isAlive()
+                                  || !player.isAlive()) {
+                                  return;
+                              }
+
+                              switch (payload.action()) {
+
+                                  case 0 -> tank.fire(player);
+
+                                  case 1 -> tank.changeAmmo(player);
+
+                                  case 2 -> tank.openAmmo(player);
+
+                                  default -> {
+                                  }
+                              }
+                          });
+                      }
+                  );
+              }
+          }
+          """)
+
+          # ==================================
+          # ADD TANK IMPORTS
+          # ==================================
+
+          tank = java / "LeopardEntity.java"
+
+          replace(
+              tank,
+              "package com.modernarmor;",
+              """
+              package com.modernarmor;
+
+              import net.minecraft.core.particles.ParticleTypes;
+
+              import net.minecraft.network.syncher.SynchedEntityData;
+              import net.minecraft.network.syncher.EntityDataAccessor;
+              import net.minecraft.network.syncher.EntityDataSerializers;
+
+              import net.minecraft.server.level.ServerPlayer;
+              import net.minecraft.server.level.ServerLevel;
+
+              import net.minecraft.world.SimpleContainer;
+              import net.minecraft.world.SimpleMenuProvider;
+
+              import net.minecraft.world.inventory.ChestMenu;
+              import net.minecraft.world.inventory.MenuType;
+
+              import net.minecraft.world.item.Item;
+              import net.minecraft.world.item.ItemStack;
+
+              import net.minecraft.world.level.ClipContext;
+
+              import net.minecraft.world.phys.AABB;
+              import net.minecraft.world.phys.BlockHitResult;
+              import net.minecraft.world.phys.EntityHitResult;
+
+              import net.minecraft.world.entity.projectile.ProjectileUtil;
+
+              import net.minecraft.sounds.SoundEvents;
+              import net.minecraft.sounds.SoundSource;
+
+              import net.minecraft.nbt.CompoundTag;
+
+              import net.minecraft.world.damagesource.DamageSource;
+
+              import net.minecraft.world.Containers;
+              """
+          )
+
+          # ==================================
+          # SOLO TURRET
+          # ==================================
+
+          replace(
+              tank,
+              "return gunner.getYRot();",
+              "return gunner.getYRot();"
+          )
+
+          replace(
+              tank,
+              "public float getTurretYaw() {",
+              """
+              public float getTurretYaw() {
+
+                  if (getPassengers().size() == 1) {
+                      return getPassengers().get(0).getYRot();
+                  }
+              """
+          )
+
+          replace(
+              tank,
+              "public float getGunPitch() {",
+              """
+              public float getGunPitch() {
+
+                  if (getPassengers().size() == 1) {
+
+                      return Math.max(
+                          -35F,
+                          Math.min(
+                              25F,
+                              getPassengers().get(0).getXRot()
+                          )
+                      );
+                  }
+              """
+          )
+
+          # ==================================
+          # AMMO STORAGE AND GAME COMBAT
+          # ==================================
+
+          append_class(tank, """
+              private final SimpleContainer ammoStorage =
+                  new SimpleContainer(9);
+
+              private static final EntityDataAccessor<Integer> AMMO =
+                  SynchedEntityData.defineId(
+                      LeopardEntity.class,
+                      EntityDataSerializers.INT
+                  );
+
+              private static final EntityDataAccessor<Integer> RELOAD =
+                  SynchedEntityData.defineId(
+                      LeopardEntity.class,
+                      EntityDataSerializers.INT
+                  );
+
+              private static final EntityDataAccessor<Integer> COUNT =
+                  SynchedEntityData.defineId(
+                      LeopardEntity.class,
+                      EntityDataSerializers.INT
+                  );
+
+              private static final String[] AMMO_NAMES = {
+                  "AP",
+                  "HE",
+                  "HEAT",
+                  "SMOKE",
+                  "TRAINING"
+              };
+
+              @Override
+              protected void defineSynchedData(
+                  SynchedEntityData.Builder builder
+              ) {
+
+                  super.defineSynchedData(builder);
+
+                  builder.define(AMMO,0);
+                  builder.define(RELOAD,0);
+                  builder.define(COUNT,0);
+              }
+
+              public int getAmmoType() {
+                  return entityData.get(AMMO);
+              }
+
+              public int getReloadTicks() {
+                  return entityData.get(RELOAD);
+              }
+
+              public int getAmmoCount() {
+                  return entityData.get(COUNT);
+              }
+
+              public String getAmmoName() {
+                  return AMMO_NAMES[getAmmoType()];
+              }
+
+              public boolean canOperate(Player player) {
+
+                  if (getPassengers().size() == 1) {
+                      return getFirstPassenger() == player;
+                  }
+
+                  return getPassengers().size() > 1
+                      && getPassengers().get(1) == player;
+              }
+
+              private Item selectedItem() {
+
+                  return switch (getAmmoType()) {
+
+                      case 1 -> ModItems.HE_SHELL.get();
+
+                      case 2 -> ModItems.HEAT_SHELL.get();
+
+                      case 3 -> ModItems.SMOKE_SHELL.get();
+
+                      case 4 -> ModItems.TRAINING_SHELL.get();
+
+                      default -> ModItems.AP_SHELL.get();
+                  };
+              }
+
+              public void changeAmmo(ServerPlayer player) {
+
+                  if (!canOperate(player)) {
+                      return;
+                  }
+
+                  if (getReloadTicks() > 0) {
+                      return;
+                  }
+
+                  entityData.set(
+                      AMMO,
+                      (getAmmoType()+1)%5
+                  );
+
+                  player.displayClientMessage(
+                      Component.literal(
+                          "Боеприпас: " + getAmmoName()
+                      ),
+                      true
+                  );
+
+                  level().playSound(
+                      null,
+                      blockPosition(),
+                      SoundEvents.IRON_TRAPDOOR_CLOSE,
+                      SoundSource.NEUTRAL,
+                      0.8F,
+                      1.3F
+                  );
+              }
+
+              public void openAmmo(ServerPlayer player) {
+
+                  if (player.getVehicle() != this) {
+                      return;
+                  }
+
+                  player.openMenu(
+                      new SimpleMenuProvider(
+
+                          (id, inventory, user) ->
+                              new ChestMenu(
+                                  MenuType.GENERIC_9x1,
+                                  id,
+                                  inventory,
+                                  ammoStorage,
+                                  1
+                              ) {
+                                  @Override
+                                  public boolean stillValid(
+                                      Player user
+                                  ) {
+                                      return user.getVehicle()
+                                          == LeopardEntity.this
+                                          && LeopardEntity.this.isAlive();
+                                  }
+                              },
+
+                          Component.translatable(
+                              "modernarmor.ammo_storage"
+                          )
+                      )
+                  );
+              }
+
+              private boolean consumeAmmo() {
+
+                  for (int i=0;
+                       i<ammoStorage.getContainerSize();
+                       i++) {
+
+                      ItemStack stack =
+                          ammoStorage.getItem(i);
+
+                      if (stack.is(selectedItem())) {
+
+                          stack.shrink(1);
+
+                          ammoStorage.setChanged();
+
+                          return true;
+                      }
+                  }
+
+                  return false;
+              }
+
+              @Override
+              public void tick() {
+
+                  super.tick();
+
+                  if (!level().isClientSide) {
+
+                      int reload = getReloadTicks();
+
+                      if (reload > 0) {
+
+                          entityData.set(
+                              RELOAD,
+                              reload-1
+                          );
+
+                          if (reload == 1) {
+
+                              level().playSound(
+                                  null,
+                                  blockPosition(),
+                                  SoundEvents.IRON_TRAPDOOR_OPEN,
+                                  SoundSource.NEUTRAL,
+                                  0.8F,
+                                  1.0F
+                              );
+                          }
+                      }
+
+                      if (tickCount % 5 == 0) {
+
+                          int count = 0;
+
+                          for (int i=0;
+                               i<ammoStorage.getContainerSize();
+                               i++) {
+
+                              ItemStack stack =
+                                  ammoStorage.getItem(i);
+
+                              if (stack.is(selectedItem())) {
+                                  count += stack.getCount();
+                              }
+                          }
+
+                          entityData.set(COUNT,count);
+                      }
+                  }
+              }
+
+              @Override
+              public void addAdditionalSaveData(
+                  CompoundTag tag
+              ) {
+
+                  super.addAdditionalSaveData(tag);
+
+                  tag.put(
+                      "ModernArmorAmmo",
+                      ammoStorage.createTag(
+                          level().registryAccess()
+                      )
+                  );
+
+                  tag.putInt(
+                      "ModernArmorSelectedAmmo",
+                      getAmmoType()
+                  );
+
+                  tag.putInt(
+                      "ModernArmorReload",
+                      getReloadTicks()
+                  );
+              }
+
+              @Override
+              public void readAdditionalSaveData(
+                  CompoundTag tag
+              ) {
+
+                  super.readAdditionalSaveData(tag);
+
+                  ammoStorage.fromTag(
+                      tag.getList("ModernArmorAmmo",10),
+                      level().registryAccess()
+                  );
+
+                  entityData.set(
+                      AMMO,
+                      Math.max(
+                          0,
+                          Math.min(
+                              4,
+                              tag.getInt(
+                                  "ModernArmorSelectedAmmo"
+                              )
+                          )
+                      )
+                  );
+
+                  entityData.set(
+                      RELOAD,
+                      Math.max(
+                          0,
+                          Math.min(
+                              80,
+                              tag.getInt("ModernArmorReload")
+                          )
+                      )
+                  );
+              }
+
+              @Override
+              public void die(DamageSource source) {
+
+                  if (!level().isClientSide && !dead) {
+
+                      Containers.dropContents(
+                          level(),
+                          blockPosition(),
+                          ammoStorage
+                      );
+
+                      ammoStorage.clearContent();
+                  }
+
+                  super.die(source);
+              }
+
+              public void fire(ServerPlayer player) {
+
+                  if (!(level() instanceof ServerLevel server)) {
+                      return;
+                  }
+
+                  if (!canOperate(player)) {
+                      return;
+                  }
+
+                  if (getReloadTicks() > 0) {
+                      return;
+                  }
+
+                  if (!player.getAbilities().instabuild
+                      && !consumeAmmo()) {
+
+                      player.displayClientMessage(
+                          Component.literal(
+                              "Нет боеприпасов! Нажми I"
+                          ),
+                          true
+                      );
+
+                      return;
+                  }
+
+                  entityData.set(RELOAD,80);
+
+                  Vec3 start = player.getEyePosition();
+
+                  Vec3 direction = player.getLookAngle();
+
+                  Vec3 end = start.add(
+                      direction.scale(96.0)
+                  );
+
+                  Vec3 flash = start.add(
+                      direction.scale(2.6)
+                  );
+
+                  server.playSound(
+                      null,
+                      blockPosition(),
+                      SoundEvents.GENERIC_EXPLODE.value(),
+                      SoundSource.NEUTRAL,
+                      3.0F,
+                      0.65F
+                  );
+
+                  server.sendParticles(
+                      ParticleTypes.FLAME,
+                      flash.x,
+                      flash.y,
+                      flash.z,
+                      25,
+                      0.25,
+                      0.25,
+                      0.25,
+                      0.10
+                  );
+
+                  server.sendParticles(
+                      ParticleTypes.LARGE_SMOKE,
+                      flash.x,
+                      flash.y,
+                      flash.z,
+                      35,
+                      0.4,
+                      0.4,
+                      0.4,
+                      0.06
+                  );
+
+                  BlockHitResult block = server.clip(
+                      new ClipContext(
+                          start,
+                          end,
+                          ClipContext.Block.COLLIDER,
+                          ClipContext.Fluid.NONE,
+                          player
+                      )
+                  );
+
+                  Vec3 impact = block.getLocation();
+
+                  AABB search = new AABB(
+                      start,
+                      impact
+                  ).inflate(1.0);
+
+                  EntityHitResult hit =
+                      ProjectileUtil.getEntityHitResult(
+                          server,
+                          player,
+                          start,
+                          impact,
+                          search,
+
+                          target ->
+                              target != this
+                              && target != player
+                              && target.isAlive()
+                              && target instanceof LivingEntity
+                              && !hasPassenger(target)
+                              && !target.isSpectator()
+                      );
+
+                  if (hit != null) {
+
+                      impact = hit.getLocation();
+
+                      Entity target = hit.getEntity();
+
+                      float damage = switch (getAmmoType()) {
+
+                          case 0 -> 45F;
+
+                          case 1 -> 12F;
+
+                          case 2 ->
+                              target instanceof LeopardEntity
+                              ? 70F : 22F;
+
+                          default -> 0F;
+                      };
+
+                      if (damage > 0F) {
+
+                          target.hurt(
+                              damageSources().playerAttack(
+                                  player
+                              ),
+                              damage
+                          );
+                      }
+                  }
+
+                  if (getAmmoType() == 1) {
+
+                      for (LivingEntity target :
+                          server.getEntitiesOfClass(
+                              LivingEntity.class,
+                              new AABB(
+                                  impact,
+                                  impact
+                              ).inflate(3.0)
+                          )) {
+
+                          if (target == this
+                              || target == player
+                              || hasPassenger(target)) {
+                              continue;
+                          }
+
+                          if (target.distanceToSqr(impact)
+                              <= 9.0) {
+
+                              target.hurt(
+                                  damageSources().playerAttack(
+                                      player
+                                  ),
+                                  15F
+                              );
+                          }
+                      }
+                  }
+
+                  if (getAmmoType() == 3) {
+
+                      server.sendParticles(
+                          ParticleTypes.CAMPFIRE_SIGNAL_SMOKE,
+                          impact.x,
+                          impact.y,
+                          impact.z,
+                          180,
+                          2.5,
+                          1.5,
+                          2.5,
+                          0.03
+                      );
+
+                  } else if (getAmmoType() == 4) {
+
+                      server.sendParticles(
+                          ParticleTypes.HAPPY_VILLAGER,
+                          impact.x,
+                          impact.y,
+                          impact.z,
+                          25,
+                          0.5,
+                          0.5,
+                          0.5,
+                          0.1
+                      );
+
+                  } else {
+
+                      server.sendParticles(
+                          ParticleTypes.EXPLOSION,
+                          impact.x,
+                          impact.y,
+                          impact.z,
+                          5,
+                          0.6,
+                          0.6,
+                          0.6,
+                          0.1
+                      );
+
+                      server.sendParticles(
+                          ParticleTypes.LARGE_SMOKE,
+                          impact.x,
+                          impact.y,
+                          impact.z,
+                          40,
+                          0.6,
+                          0.6,
+                          0.6,
+                          0.1
+                      );
+
+                      server.playSound(
+                          null,
+                          impact.x,
+                          impact.y,
+                          impact.z,
+                          SoundEvents.GENERIC_EXPLODE.value(),
+                          SoundSource.NEUTRAL,
+                          1.8F,
+                          0.9F
+                      );
+                  }
+              }
+          """)
+
+          # ==================================
+          # HIDE HULL IN FIRST PERSON
+          # ==================================
+
+          renderer = java / "client/LeopardRenderer.java"
+
+          replace(
+              renderer,
+              "pose.pushPose();",
+              """
+              net.minecraft.client.Minecraft mc =
+                  net.minecraft.client.Minecraft.getInstance();
+
+              if (mc.player != null
+                  && mc.player.getVehicle() == entity
+                  && mc.options.getCameraType().isFirstPerson()) {
+
+                  return;
+              }
+
+              pose.pushPose();
+              """
+          )
+
+          # ==================================
+          # CLIENT CONTROLS AND HUD
+          # ==================================
+
+          write(java / "client/TankControls.java", """
+          package com.modernarmor.client;
+
+          import com.modernarmor.ModernArmor;
+          import com.modernarmor.LeopardEntity;
+          import com.modernarmor.TankNetwork;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.gui.GuiGraphics;
+
+          import net.neoforged.api.distmarker.Dist;
+          import net.neoforged.bus.api.SubscribeEvent;
+          import net.neoforged.fml.common.EventBusSubscriber;
+
+          import net.neoforged.neoforge.client.event.ClientTickEvent;
+          import net.neoforged.neoforge.client.event.InputEvent;
+          import net.neoforged.neoforge.client.event.RenderGuiEvent;
+          import net.neoforged.neoforge.client.event.RenderGuiLayerEvent;
+          import net.neoforged.neoforge.client.event.RenderHandEvent;
+          import net.neoforged.neoforge.client.event.ViewportEvent;
+
+          import net.neoforged.neoforge.client.event.RenderPlayerEvent;
+
+          import net.neoforged.neoforge.network.PacketDistributor;
+
+          import org.lwjgl.glfw.GLFW;
+
+          @EventBusSubscriber(
+              modid = ModernArmor.MOD_ID,
+              value = Dist.CLIENT
+          )
+          public final class TankControls {
+
+              private static boolean scope = false;
+
+              private static boolean lastZ = false;
+
+              private static boolean lastI = false;
+
+              private static int zoomIndex = 0;
+
+              private static final int[] ZOOM = {
+                  1, 2, 4, 6, 8, 12, 16
+              };
+
+              private static double smoothZoom = 1.0;
+
+              private static LeopardEntity tank() {
+
+                  Minecraft mc = Minecraft.getInstance();
+
+                  if (mc.player != null
+                      && mc.player.getVehicle()
+                      instanceof LeopardEntity vehicle) {
+
+                      return vehicle;
+                  }
+
+                  return null;
+              }
+
+              private static void send(int action) {
+
+                  PacketDistributor.sendToServer(
+                      new TankNetwork.Action(action)
+                  );
+              }
+
+              @SubscribeEvent
+              public static void tick(
+                  ClientTickEvent.Post event
+              ) {
+
+                  Minecraft mc = Minecraft.getInstance();
+
+                  LeopardEntity vehicle = tank();
+
+                  if (vehicle == null) {
+
+                      scope = false;
+                      zoomIndex = 0;
+                      smoothZoom = 1.0;
+                      lastI = false;
+                      lastZ = false;
+
+                      return;
+                  }
+
+                  if (!vehicle.canOperate(mc.player)
+                      || !mc.options.getCameraType()
+                          .isFirstPerson()) {
+
+                      scope = false;
+                  }
+
+                  double target =
+                      scope ? ZOOM[zoomIndex] : 1.0;
+
+                  smoothZoom +=
+                      (target - smoothZoom) * 0.35;
+
+                  if (mc.screen != null) {
+                      return;
+                  }
+
+                  long window =
+                      mc.getWindow().getWindow();
+
+                  boolean keyZ =
+                      GLFW.glfwGetKey(
+                          window,
+                          GLFW.GLFW_KEY_Z
+                      ) == GLFW.GLFW_PRESS;
+
+                  boolean keyI =
+                      GLFW.glfwGetKey(
+                          window,
+                          GLFW.GLFW_KEY_I
+                      ) == GLFW.GLFW_PRESS;
+
+                  if (keyZ && !lastZ) {
+                      send(1);
+                  }
+
+                  if (keyI && !lastI) {
+                      send(2);
+                  }
+
+                  lastZ = keyZ;
+                  lastI = keyI;
+              }
+
+              @SubscribeEvent
+              public static void mouse(
+                  InputEvent.MouseButton.Pre event
+              ) {
+
+                  Minecraft mc = Minecraft.getInstance();
+
+                  LeopardEntity vehicle = tank();
+
+                  if (vehicle == null
+                      || mc.screen != null) {
+                      return;
+                  }
+
+                  if (!vehicle.canOperate(mc.player)) {
+                      return;
+                  }
+
+                  if (event.getButton()
+                      == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
+
+                      event.setCanceled(true);
+
+                      if (event.getAction()
+                          == GLFW.GLFW_PRESS) {
+
+                          if (mc.options.getCameraType()
+                              .isFirstPerson()) {
+
+                              scope = !scope;
+
+                              zoomIndex = 0;
+                          }
+                      }
+                  }
+
+                  if (scope
+                      && event.getButton()
+                      == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+
+                      event.setCanceled(true);
+
+                      if (event.getAction()
+                          == GLFW.GLFW_PRESS) {
+
+                          send(0);
+                      }
+                  }
+              }
+
+              @SubscribeEvent
+              public static void scroll(
+                  InputEvent.MouseScrollingEvent event
+              ) {
+
+                  Minecraft mc = Minecraft.getInstance();
+
+                  if (!scope
+                      || tank() == null
+                      || mc.screen != null) {
+                      return;
+                  }
+
+                  event.setCanceled(true);
+
+                  if (event.getScrollDeltaY() > 0) {
+
+                      zoomIndex = Math.min(
+                          ZOOM.length-1,
+                          zoomIndex+1
+                      );
+
+                  } else if (event.getScrollDeltaY() < 0) {
+
+                      zoomIndex = Math.max(
+                          0,
+                          zoomIndex-1
+                      );
+                  }
+              }
+
+              @SubscribeEvent
+              public static void fov(
+                  ViewportEvent.ComputeFov event
+              ) {
+
+                  if (tank() != null && scope) {
+
+                      double base =
+                          Math.toRadians(event.getFOV());
+
+                      double adjusted =
+                          2.0 * Math.atan(
+                              Math.tan(base / 2.0)
+                              / smoothZoom
+                          );
+
+                      event.setFOV(
+                          Math.toDegrees(adjusted)
+                      );
+                  }
+              }
+
+              @SubscribeEvent
+              public static void hand(
+                  RenderHandEvent event
+              ) {
+
+                  if (tank() != null) {
+                      event.setCanceled(true);
+                  }
+              }
+
+              @SubscribeEvent
+              public static void passenger(
+                  RenderPlayerEvent.Pre event
+              ) {
+
+                  if (event.getEntity().getVehicle()
+                      instanceof LeopardEntity) {
+
+                      event.setCanceled(true);
+                  }
+              }
+
+              @SubscribeEvent
+              public static void layer(
+                  RenderGuiLayerEvent.Pre event
+              ) {
+
+                  if (tank() == null) {
+                      return;
+                  }
+
+                  String path =
+                      event.getName().getPath();
+
+                  if (path.equals("vehicle_health")
+                      || path.equals("jump_meter")) {
+
+                      event.setCanceled(true);
+                  }
+
+                  if (scope && (
+                      path.equals("crosshair")
+                      || path.equals("hotbar")
+                      || path.equals("experience_bar")
+                      || path.equals("player_health")
+                      || path.equals("food_level")
+                      || path.equals("armor_level")
+                  )) {
+
+                      event.setCanceled(true);
+                  }
+              }
+
+              @SubscribeEvent
+              public static void hud(
+                  RenderGuiEvent.Post event
+              ) {
+
+                  Minecraft mc = Minecraft.getInstance();
+
+                  LeopardEntity vehicle = tank();
+
+                  if (vehicle == null
+                      || mc.screen != null
+                      || mc.options.hideGui) {
+                      return;
+                  }
+
+                  GuiGraphics g =
+                      event.getGuiGraphics();
+
+                  int w = g.guiWidth();
+                  int h = g.guiHeight();
+
+                  int cx = w / 2;
+                  int cy = h / 2;
+
+                  int green = 0xFF8BFF93;
+                  int white = 0xFFFFFFFF;
+                  int black = 0xB0000000;
+                  int red = 0xFFFF5555;
+                  int yellow = 0xFFFFCC44;
+
+                  int hp = Math.round(
+                      vehicle.getHealth()
+                      / vehicle.getMaxHealth()
+                      * 100F
+                  );
+
+                  int reload =
+                      vehicle.getReloadTicks();
+
+                  String ammo =
+                      vehicle.getAmmoName();
+
+                  String count =
+                      mc.player.getAbilities().instabuild
+                      ? "INF"
+                      : Integer.toString(
+                          vehicle.getAmmoCount()
+                      );
+
+                  if (!scope) {
+
+                      g.fill(
+                          6, h-83,
+                          145, h-43,
+                          black
+                      );
+
+                      g.drawString(
+                          mc.font,
+                          "LEOPARD 2A6",
+                          12,h-78,
+                          green
+                      );
+
+                      g.drawString(
+                          mc.font,
+                          "HP: " + hp + "%",
+                          12,h-66,
+                          white
+                      );
+
+                      g.drawString(
+                          mc.font,
+                          "I: Боекомплект",
+                          12,h-54,
+                          yellow
+                      );
+
+                      if (vehicle.canOperate(mc.player)) {
+
+                          g.drawCenteredString(
+                              mc.font,
+                              "ПКМ — прицел (вид от первого лица)",
+                              cx,
+                              12,
+                              white
+                          );
+                      }
+
+                      return;
+                  }
+
+                  // Scope upper and lower panels
+
+                  g.fill(0,0,w,24,black);
+                  g.fill(0,h-35,w,h,black);
+
+                  // Edge shading
+
+                  g.fill(0,24,8,h-35,0x85000000);
+                  g.fill(w-8,24,w,h-35,0x85000000);
+
+                  // Central sight
+
+                  g.fill(
+                      cx-65,cy,
+                      cx-6,cy+1,
+                      green
+                  );
+
+                  g.fill(
+                      cx+6,cy,
+                      cx+66,cy+1,
+                      green
+                  );
+
+                  g.fill(
+                      cx,cy-50,
+                      cx+1,cy-6,
+                      green
+                  );
+
+                  g.fill(
+                      cx,cy+6,
+                      cx+1,cy+51,
+                      green
+                  );
+
+                  g.fill(
+                      cx-1,cy-1,
+                      cx+2,cy+2,
+                      red
+                  );
+
+                  // Decorative scale
+
+                  for (int i=1; i<=5; i++) {
+
+                      int distance = i*12;
+
+                      g.fill(
+                          cx-distance,
+                          cy-3,
+                          cx-distance+1,
+                          cy+4,
+                          green
+                      );
+
+                      g.fill(
+                          cx+distance,
+                          cy-3,
+                          cx+distance+1,
+                          cy+4,
+                          green
+                      );
+                  }
+
+                  // Header
+
+                  g.drawString(
+                      mc.font,
+                      "LEOPARD 2A6",
+                      10,8,
+                      green
+                  );
+
+                  g.drawCenteredString(
+                      mc.font,
+                      "NORMAL",
+                      cx,8,
+                      white
+                  );
+
+                  g.drawString(
+                      mc.font,
+                      "ZOOM " + ZOOM[zoomIndex] + "x",
+                      w-76,8,
+                      green
+                  );
+
+                  // Ammunition
+
+                  g.drawString(
+                      mc.font,
+                      ammo + ": " + count,
+                      10,h-28,
+                      yellow
+                  );
+
+                  g.drawString(
+                      mc.font,
+                      "HP: " + hp + "%",
+                      10,h-15,
+                      green
+                  );
+
+                  g.drawString(
+                      mc.font,
+                      "Z — смена",
+                      w-84,h-28,
+                      white
+                  );
+
+                  g.drawString(
+                      mc.font,
+                      "I — снаряды",
+                      w-84,h-15,
+                      white
+                  );
+
+                  // Reload indicator
+
+                  if (reload > 0) {
+
+                      String remaining =
+                          String.format(
+                              java.util.Locale.ROOT,
+                              "%.1f",
+                              reload / 20.0
+                          );
+
+                      g.drawCenteredString(
+                          mc.font,
+                          "ПЕРЕЗАРЯДКА " + remaining,
+                          cx,
+                          cy+58,
+                          yellow
+                      );
+
+                      g.fill(
+                          cx-45,cy+70,
+                          cx+45,cy+75,
+                          0xAA222222
+                      );
+
+                      int progress =
+                          (80-reload)*90/80;
+
+                      g.fill(
+                          cx-45,cy+70,
+                          cx-45+progress,cy+75,
+                          yellow
+                      );
+
+                  } else {
+
+                      boolean empty =
+                          vehicle.getAmmoCount() == 0
+                          && !mc.player.getAbilities()
+                              .instabuild;
+
+                      g.drawCenteredString(
+                          mc.font,
+                          empty
+                              ? "НЕТ БОЕПРИПАСОВ"
+                              : "ГОТОВ",
+                          cx,
+                          cy+58,
+                          empty ? red : green
+                      );
+                  }
+              }
+          }
+          """)
+
+          print("===================================")
+          print("MODERN ARMOR 0.3.0 GENERATED")
+          print("5 AMMUNITION TYPES")
+          print("TANK CONTROLS")
+          print("AMMUNITION INVENTORY")
+          print("SCOPE AND ZOOM")
+          print("===================================")
+          PY
+
+      - name: Upload source code
+        uses: actions/upload-artifact@v4
+        with:
+          name: ModernArmor-0.3.0-Source
+          path: ModernArmor/
+
+      - name: Upload textures
+        uses: actions/upload-artifact@v4
+        with:
+          name: ModernArmor-0.3.0-Textures
+          path: ModernArmor/src/main/resources/assets/modernarmor/textures/
+
+      - name: Build Modern Armor 0.3.0
+        working-directory: ModernArmor
+        run: |
+          gradle build --no-daemon --stacktrace
+
+      - name: Upload finished JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: ModernArmor-0.3.0-NeoForge-1.21.1
+          path: ModernArmor/build/libs/*.jar
+          if-no-files-found: error
