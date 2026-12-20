@@ -1,4 +1,4 @@
-name: Modern Armor Automatic Builder
+name: Modern Armor 0.2.0
 
 on:
   push:
@@ -26,35 +26,52 @@ jobs:
         with:
           gradle-version: '8.12.1'
 
-      - name: Generate Modern Armor Project
+      - name: Install texture generator
         run: |
-          python3 - <<'PY'
+          python3 -m venv "$RUNNER_TEMP/armor-env"
+          "$RUNNER_TEMP/armor-env/bin/pip" install Pillow==11.2.1
+
+      - name: Generate Modern Armor 0.2.0
+        run: |
+          "$RUNNER_TEMP/armor-env/bin/python" - <<'PY'
           from pathlib import Path
+          from PIL import Image, ImageDraw
           import json
+          import random
           import textwrap
 
           root = Path("ModernArmor")
+          java = root / "src/main/java/com/modernarmor"
+          res = root / "src/main/resources"
+          assets = res / "assets/modernarmor"
 
           def write(path, content):
-              file = root / path
-              file.parent.mkdir(parents=True, exist_ok=True)
-              file.write_text(
+              path = Path(path)
+              path.parent.mkdir(parents=True, exist_ok=True)
+              path.write_text(
                   textwrap.dedent(content).strip() + "\n",
                   encoding="utf-8"
               )
-              print("Created:", file)
+              print("Created:", path)
 
-          def write_json(path, data):
+          def save_json(path, data):
               write(
                   path,
-                  json.dumps(data, ensure_ascii=False, indent=2)
+                  json.dumps(
+                      data,
+                      indent=2,
+                      ensure_ascii=False
+                  )
               )
 
-          write("settings.gradle", """
+          # =====================================
+          # GRADLE
+          # =====================================
+
+          write(root / "settings.gradle", """
           pluginManagement {
               repositories {
                   gradlePluginPortal()
-
                   maven {
                       url = 'https://maven.neoforged.net/releases'
                   }
@@ -64,20 +81,18 @@ jobs:
           rootProject.name = 'ModernArmor'
           """)
 
-          write("gradle.properties", """
+          write(root / "gradle.properties", """
           org.gradle.jvmargs=-Xmx3G
           org.gradle.daemon=false
-
           minecraft_version=1.21.1
           neo_version=21.1.172
-
           mod_id=modernarmor
           mod_name=Modern Armor
-          mod_version=0.1.0
+          mod_version=0.2.0
           mod_group_id=com.modernarmor
           """)
 
-          write("build.gradle", """
+          write(root / "build.gradle", """
           plugins {
               id 'java-library'
               id 'net.neoforged.moddev' version '2.0.107'
@@ -126,47 +141,59 @@ jobs:
           }
           """)
 
-          write(
-              "src/main/resources/META-INF/neoforge.mods.toml",
-              """
-              modLoader="javafml"
-              loaderVersion="[4,)"
-              license="All Rights Reserved"
+          # =====================================
+          # MOD INFORMATION
+          # =====================================
 
-              [[mods]]
-              modId="modernarmor"
-              version="0.1.0"
-              displayName="Modern Armor"
-              authors="Modern Armor Team"
-              description="Modern vehicles, fuel and equipment."
+          write(res / "META-INF/neoforge.mods.toml", """
+          modLoader="javafml"
+          loaderVersion="[4,)"
+          license="All Rights Reserved"
 
-              [[dependencies.modernarmor]]
-              modId="neoforge"
-              type="required"
-              versionRange="[21.1.172,)"
-              ordering="NONE"
-              side="BOTH"
+          [[mods]]
+          modId="modernarmor"
+          version="0.2.0"
+          displayName="Modern Armor"
+          authors="Modern Armor Team"
+          description="Modern vehicles, equipment and fuel."
 
-              [[dependencies.modernarmor]]
-              modId="minecraft"
-              type="required"
-              versionRange="[1.21.1,1.21.2)"
-              ordering="NONE"
-              side="BOTH"
+          [[dependencies.modernarmor]]
+          modId="neoforge"
+          type="required"
+          versionRange="[21.1.172,)"
+          ordering="NONE"
+          side="BOTH"
 
-              [[dependencies.modernarmor]]
-              modId="geckolib"
-              type="optional"
-              versionRange="[4,5)"
-              ordering="AFTER"
-              side="BOTH"
-              """
+          [[dependencies.modernarmor]]
+          modId="minecraft"
+          type="required"
+          versionRange="[1.21.1,1.21.2)"
+          ordering="NONE"
+          side="BOTH"
+
+          [[dependencies.modernarmor]]
+          modId="geckolib"
+          type="optional"
+          versionRange="[4,5)"
+          ordering="AFTER"
+          side="BOTH"
+          """)
+
+          save_json(
+              res / "pack.mcmeta",
+              {
+                  "pack": {
+                      "pack_format": 34,
+                      "description": "Modern Armor 0.2.0"
+                  }
+              }
           )
 
-          java = "src/main/java/com/modernarmor/"
-          assets = "src/main/resources/assets/modernarmor/"
+          # =====================================
+          # MAIN CLASS
+          # =====================================
 
-          write(java + "ModernArmor.java", """
+          write(java / "ModernArmor.java", """
           package com.modernarmor;
 
           import net.neoforged.bus.api.IEventBus;
@@ -181,131 +208,92 @@ jobs:
               public static final String MOD_ID = "modernarmor";
 
               public static final Logger LOGGER =
-                      LogUtils.getLogger();
+                  LogUtils.getLogger();
 
               public ModernArmor(IEventBus eventBus) {
 
                   ModItems.ITEMS.register(eventBus);
-
                   ModTabs.TABS.register(eventBus);
+                  ModEntities.ENTITIES.register(eventBus);
 
-                  LOGGER.info("Modern Armor 0.1.0 loaded");
+                  eventBus.addListener(ModEntities::attributes);
+
+                  LOGGER.info("Modern Armor 0.2.0 loaded!");
               }
           }
           """)
 
+          # =====================================
+          # ALL ITEMS
+          # =====================================
+
           items = [
-              (
-                  "empty_canister",
-                  "Пустая канистра",
-                  "Empty Canister",
-                  "bucket",
-                  16
-              ),
-              (
-                  "diesel_canister",
-                  "Канистра дизеля",
-                  "Diesel Canister",
-                  "lava_bucket",
-                  1
-              ),
-              (
-                  "gasoline_canister",
-                  "Канистра бензина",
-                  "Gasoline Canister",
-                  "water_bucket",
-                  1
-              ),
-              (
-                  "crude_oil_bucket",
-                  "Ведро сырой нефти",
-                  "Crude Oil Bucket",
-                  "milk_bucket",
-                  1
-              ),
-              (
-                  "repair_kit",
-                  "Ремонтный комплект",
-                  "Repair Kit",
-                  "iron_pickaxe",
-                  8
-              ),
-              (
-                  "steel_plate",
-                  "Стальная пластина",
-                  "Steel Plate",
-                  "iron_ingot",
-                  64
-              ),
-              (
-                  "armor_plate",
-                  "Бронированная пластина",
-                  "Armor Plate",
-                  "netherite_ingot",
-                  64
-              ),
-              (
-                  "electronics",
-                  "Электроника",
-                  "Electronics",
-                  "comparator",
-                  32
-              ),
-              (
-                  "battery",
-                  "Аккумулятор",
-                  "Battery",
-                  "redstone",
-                  4
-              ),
-              (
-                  "vehicle_engine",
-                  "Двигатель техники",
-                  "Vehicle Engine",
-                  "minecart",
-                  1
-              ),
-              (
-                  "vehicle_track",
-                  "Гусеница",
-                  "Vehicle Track",
-                  "chainmail_boots",
-                  16
-              ),
-              (
-                  "optical_module",
-                  "Оптический модуль",
-                  "Optical Module",
-                  "spyglass",
-                  8
-              ),
-              (
-                  "thermal_module",
-                  "Тепловизионный модуль",
-                  "Thermal Module",
-                  "ender_eye",
-                  8
-              ),
-              (
-                  "fuel_tank",
-                  "Топливный бак",
-                  "Fuel Tank",
-                  "cauldron",
-                  8
-              ),
-              (
-                  "drone_controller",
-                  "Пульт управления БПЛА",
-                  "Drone Controller",
-                  "compass",
-                  1
-              )
+              ("empty_canister",
+               "Пустая канистра",
+               "Empty Canister", 16),
+
+              ("diesel_canister",
+               "Канистра дизеля",
+               "Diesel Canister", 1),
+
+              ("gasoline_canister",
+               "Канистра бензина",
+               "Gasoline Canister", 1),
+
+              ("crude_oil_bucket",
+               "Ведро сырой нефти",
+               "Crude Oil Bucket", 1),
+
+              ("repair_kit",
+               "Ремонтный комплект",
+               "Repair Kit", 8),
+
+              ("steel_plate",
+               "Стальная пластина",
+               "Steel Plate", 64),
+
+              ("armor_plate",
+               "Бронированная пластина",
+               "Armor Plate", 64),
+
+              ("electronics",
+               "Электроника",
+               "Electronics", 32),
+
+              ("battery",
+               "Аккумулятор",
+               "Battery", 4),
+
+              ("vehicle_engine",
+               "Двигатель техники",
+               "Vehicle Engine", 1),
+
+              ("vehicle_track",
+               "Гусеница",
+               "Vehicle Track", 16),
+
+              ("optical_module",
+               "Оптический модуль",
+               "Optical Module", 8),
+
+              ("thermal_module",
+               "Тепловизионный модуль",
+               "Thermal Module", 8),
+
+              ("fuel_tank",
+               "Топливный бак",
+               "Fuel Tank", 8),
+
+              ("drone_controller",
+               "Пульт управления БПЛА",
+               "Drone Controller", 1)
           ]
 
-          item_code = """
+          code = """
           package com.modernarmor;
 
           import net.minecraft.world.item.Item;
+
           import net.neoforged.neoforge.registries.DeferredItem;
           import net.neoforged.neoforge.registries.DeferredRegister;
 
@@ -314,10 +302,18 @@ jobs:
               public static final DeferredRegister.Items ITEMS =
                   DeferredRegister.createItems(ModernArmor.MOD_ID);
 
+              public static final DeferredItem<LeopardItem> LEOPARD =
+                  ITEMS.register(
+                      "leopard_2a6",
+                      () -> new LeopardItem(
+                          new Item.Properties().stacksTo(1)
+                      )
+                  );
           """
 
-          for name, ru, en, texture, count in items:
-              item_code += f"""
+          for name, ru, en, count in items:
+
+              code += f"""
               public static final DeferredItem<Item> {name.upper()} =
                   ITEMS.registerSimpleItem(
                       "{name}",
@@ -325,11 +321,15 @@ jobs:
                   );
               """
 
-          item_code += "\n}"
+          code += "\n}"
 
-          write(java + "ModItems.java", item_code)
+          write(java / "ModItems.java", code)
 
-          tab_code = """
+          # =====================================
+          # CREATIVE TAB
+          # =====================================
+
+          code = """
           package com.modernarmor;
 
           import net.minecraft.core.registries.Registries;
@@ -358,19 +358,23 @@ jobs:
                       ))
 
                       .icon(() -> new ItemStack(
-                          ModItems.DIESEL_CANISTER.get()
+                          ModItems.LEOPARD.get()
                       ))
 
                       .displayItems((parameters, output) -> {
+
+                          output.accept(ModItems.LEOPARD.get());
           """
 
-          for name, ru, en, texture, count in items:
-              tab_code += (
-                  f"\n                output.accept("
-                  f"ModItems.{name.upper()}.get());"
+          for name, ru, en, count in items:
+              code += (
+                  "\n                output.accept("
+                  + "ModItems."
+                  + name.upper()
+                  + ".get());"
               )
 
-          tab_code += """
+          code += """
                       })
 
                       .build()
@@ -378,36 +382,507 @@ jobs:
           }
           """
 
-          write(java + "ModTabs.java", tab_code)
+          write(java / "ModTabs.java", code)
 
-          write(java + "vehicle/Leopard2A6Stats.java", """
-          package com.modernarmor.vehicle;
+          # =====================================
+          # TRANSLATIONS
+          # =====================================
 
-          public final class Leopard2A6Stats {
+          ru_lang = {
+              "itemGroup.modernarmor":
+                  "Modern Armor — Бронетехника",
 
-              public static final String NAME = "Leopard 2A6";
+              "item.modernarmor.leopard_2a6":
+                  "Leopard 2A6 — Германия",
 
-              public static final float MAX_HEALTH = 1500F;
+              "entity.modernarmor.leopard_2a6":
+                  "Leopard 2A6",
 
-              public static final int INVENTORY_SIZE = 84;
+              "modernarmor.driver":
+                  "Механик-водитель",
+
+              "modernarmor.gunner":
+                  "Наводчик",
+
+              "modernarmor.commander":
+                  "Командир",
+
+              "modernarmor.loader":
+                  "Заряжающий",
+
+              "modernarmor.full":
+                  "В танке нет свободных мест!",
+
+              "modernarmor.fuel":
+                  "Топливо",
+
+              "modernarmor.health":
+                  "Прочность",
+
+              "modernarmor.thermal":
+                  "Тепловизор",
+
+              "modernarmor.engine":
+                  "Двигатель",
+
+              "modernarmor.inventory":
+                  "Инвентарь техники"
+          }
+
+          en_lang = {
+              "itemGroup.modernarmor":
+                  "Modern Armor",
+
+              "item.modernarmor.leopard_2a6":
+                  "Leopard 2A6 — Germany",
+
+              "entity.modernarmor.leopard_2a6":
+                  "Leopard 2A6",
+
+              "modernarmor.driver":
+                  "Driver",
+
+              "modernarmor.gunner":
+                  "Gunner",
+
+              "modernarmor.commander":
+                  "Commander",
+
+              "modernarmor.loader":
+                  "Loader",
+
+              "modernarmor.full":
+                  "All seats are occupied!",
+
+              "modernarmor.fuel":
+                  "Fuel",
+
+              "modernarmor.health":
+                  "Health",
+
+              "modernarmor.thermal":
+                  "Thermal Vision",
+
+              "modernarmor.engine":
+                  "Engine",
+
+              "modernarmor.inventory":
+                  "Vehicle Inventory"
+          }
+
+          for name, ru, en, count in items:
+              ru_lang["item.modernarmor."+name] = ru
+              en_lang["item.modernarmor."+name] = en
+
+          save_json(assets / "lang/ru_ru.json", ru_lang)
+          save_json(assets / "lang/en_us.json", en_lang)
+
+          # =====================================
+          # CUSTOM ITEM TEXTURES
+          # =====================================
+
+          texture_folder = assets / "textures/item"
+
+          texture_folder.mkdir(
+              parents=True,
+              exist_ok=True
+          )
+
+          def draw_item(name):
+
+              img = Image.new(
+                  "RGBA",
+                  (32,32),
+                  (0,0,0,0)
+              )
+
+              d = ImageDraw.Draw(img)
+
+              dark = "#191d1e"
+              steel = "#899197"
+              light = "#d7dcde"
+
+              def rect(x1,y1,x2,y2,color):
+                  d.rectangle(
+                      (x1,y1,x2,y2),
+                      fill=color
+                  )
+
+              if name.endswith("canister"):
+
+                  colors = {
+                      "empty_canister":
+                          ("#80878a","#cdd2d4"),
+
+                      "diesel_canister":
+                          ("#405e38","#e9c347"),
+
+                      "gasoline_canister":
+                          ("#ac3831","#f2ddbd")
+                  }
+
+                  primary, secondary = colors[name]
+
+                  rect(5,6,26,29,dark)
+                  rect(6,7,25,28,primary)
+
+                  rect(8,2,21,7,dark)
+                  rect(10,4,19,6,(0,0,0,0))
+
+                  rect(22,3,26,7,dark)
+                  rect(23,3,25,5,steel)
+
+                  rect(8,9,9,25,secondary)
+                  rect(11,10,23,12,secondary)
+
+                  d.line(
+                      (11,15,22,25),
+                      fill=dark,
+                      width=2
+                  )
+
+                  d.line(
+                      (22,15,11,25),
+                      fill=dark,
+                      width=2
+                  )
+
+                  rect(7,27,24,28,dark)
+
+              elif name == "repair_kit":
+
+                  rect(10,5,21,11,dark)
+                  rect(12,7,19,9,(0,0,0,0))
+
+                  rect(3,10,28,27,dark)
+                  rect(4,11,27,26,"#b92f2e")
+
+                  rect(4,17,27,18,"#7d2322")
+
+                  rect(14,12,17,24,light)
+                  rect(10,16,21,20,light)
+
+              elif name in ("steel_plate","armor_plate"):
+
+                  color = "#939da2"
+                  top = "#d2d9dd"
+
+                  if name == "armor_plate":
+                      color = "#354139"
+                      top = "#687969"
+
+                  d.polygon(
+                      [(2,12),(18,4),(29,10),
+                       (29,24),(13,29),(2,23)],
+                      fill=dark
+                  )
+
+                  d.polygon(
+                      [(3,12),(18,5),(28,10),(13,18)],
+                      fill=top
+                  )
+
+                  d.polygon(
+                      [(3,13),(13,19),(13,27),(3,22)],
+                      fill=color
+                  )
+
+                  d.polygon(
+                      [(14,19),(28,11),(28,23),(14,27)],
+                      fill=color
+                  )
+
+                  rect(7,15,8,16,light)
+                  rect(21,17,22,18,dark)
+
+              elif name == "electronics":
+
+                  rect(4,4,27,27,dark)
+                  rect(5,5,26,26,"#286443")
+
+                  for i in range(7,26,4):
+                      rect(i,5,i+1,26,"#76a65a")
+                      rect(5,i,26,i+1,"#76a65a")
+
+                  rect(10,10,21,21,dark)
+                  rect(12,12,19,19,"#41474a")
+
+                  for i in range(7,26,5):
+                      rect(i,25,i+1,28,"#d8b64c")
+
+              elif name == "battery":
+
+                  rect(4,8,27,27,dark)
+                  rect(5,9,26,26,"#353b40")
+
+                  rect(7,4,11,8,"#df3434")
+                  rect(20,4,24,8,steel)
+
+                  rect(8,13,14,14,light)
+                  rect(10,11,11,16,light)
+
+                  rect(19,13,24,14,light)
+                  rect(7,21,24,23,"#cdad39")
+
+              elif name in ("optical_module","thermal_module"):
+
+                  glass = "#5e9ca9"
+
+                  if name == "thermal_module":
+                      glass = "#21d4db"
+
+                  rect(3,9,28,23,dark)
+                  rect(5,10,26,22,"#414d43")
+
+                  d.ellipse(
+                      (8,6,24,26),
+                      fill=dark
+                  )
+
+                  d.ellipse(
+                      (10,8,22,24),
+                      fill=glass
+                  )
+
+                  rect(12,10,15,13,"#d0faff")
+                  rect(17,19,20,20,"#24536a")
+
+              elif name == "vehicle_track":
+
+                  d.ellipse((2,8,29,24),fill=dark)
+                  d.ellipse((4,10,27,22),fill=steel)
+
+                  for x in (5,12,19):
+                      d.ellipse(
+                          (x,12,x+7,20),
+                          fill="#252a2c"
+                      )
+                      rect(x+3,15,x+4,17,steel)
+
+              elif name == "vehicle_engine":
+
+                  rect(5,8,26,26,dark)
+                  rect(7,10,24,24,steel)
+
+                  for i in range(8,24,4):
+                      rect(i,11,i+1,22,dark)
+
+                  rect(3,6,9,11,"#41484c")
+                  rect(21,5,26,11,"#41484c")
+                  rect(10,23,20,27,dark)
+
+              elif name == "crude_oil_bucket":
+
+                  rect(5,7,26,10,steel)
+
+                  d.polygon(
+                      [(5,10),(26,10),
+                       (23,28),(8,28)],
+                      fill="#61686a"
+                  )
+
+                  rect(7,8,24,13,"#16151b")
+                  rect(8,9,16,10,"#413648")
+                  rect(10,17,12,25,"#9da5a7")
+
+              elif name == "drone_controller":
+
+                  rect(4,9,27,26,dark)
+                  rect(5,10,26,25,"#454c51")
+
+                  rect(9,3,22,16,dark)
+                  rect(10,4,21,14,"#235362")
+                  rect(12,6,19,12,"#54a890")
+
+                  rect(6,17,12,23,dark)
+                  rect(19,17,25,23,dark)
+
+                  rect(8,18,10,20,steel)
+                  rect(21,18,23,20,steel)
+
+                  rect(5,2,6,10,dark)
+                  rect(25,2,26,10,dark)
+
+              elif name == "fuel_tank":
+
+                  rect(5,6,26,27,dark)
+                  rect(6,7,25,26,"#45543e")
+                  rect(8,9,23,11,"#91978a")
+                  rect(8,22,23,24,"#91978a")
+                  rect(12,3,19,7,dark)
+
+              elif name == "leopard_2a6":
+
+                  rect(3,18,25,25,dark)
+                  rect(4,17,24,20,"#43513b")
+                  rect(6,14,22,18,"#5e684d")
+                  rect(9,9,19,15,"#4c593f")
+
+                  rect(12,7,16,9,"#36432c")
+                  rect(18,11,30,13,"#48503a")
+                  rect(28,10,30,14,dark)
+
+                  rect(7,16,11,17,"#594834")
+                  rect(13,10,15,13,dark)
+                  rect(19,15,21,17,dark)
+
+                  for x in (5,10,15,20):
+
+                      d.ellipse(
+                          (x,20,x+4,24),
+                          fill="#727969"
+                      )
+
+                      rect(x+2,22,x+2,22,dark)
+
+              img.save(
+                  texture_folder / (name+".png")
+              )
+
+              save_json(
+                  assets / "models/item" / (name+".json"),
+                  {
+                      "parent": "minecraft:item/generated",
+                      "textures": {
+                          "layer0": "modernarmor:item/"+name
+                      }
+                  }
+              )
+
+          for name, ru, en, count in items:
+              draw_item(name)
+
+          draw_item("leopard_2a6")
+
+          # =====================================
+          # LEOPARD NATO CAMOUFLAGE
+          # =====================================
+
+          random.seed(2606)
+
+          entity_textures = assets / "textures/entity"
+
+          entity_textures.mkdir(
+              parents=True,
+              exist_ok=True
+          )
+
+          img = Image.new(
+              "RGBA",
+              (256,512),
+              "#49563d"
+          )
+
+          d = ImageDraw.Draw(img)
+
+          for y in range(256):
+
+              for x in range(256):
+
+                  noise = random.randint(-7,7)
+
+                  img.putpixel(
+                      (x,y),
+                      (73+noise,86+noise,60+noise,255)
+                  )
+
+          for i in range(180):
+
+              x = random.randint(0,255)
+              y = random.randint(0,240)
+
+              color = random.choice([
+                  "#30352c",
+                  "#272b26",
+                  "#584837",
+                  "#62503c",
+                  "#3a4932",
+                  "#39442e"
+              ])
+
+              for j in range(random.randint(5,16)):
+
+                  x += random.randint(-5,5)
+                  y += random.randint(-4,4)
+
+                  d.rectangle(
+                      (x,y,x+7,y+5),
+                      fill=color
+                  )
+
+          for y in range(256,384):
+
+              for x in range(256):
+
+                  shade = random.randint(30,45)
+
+                  if y % 6 == 0:
+                      shade += 18
+
+                  img.putpixel(
+                      (x,y),
+                      (shade,shade+2,shade+1,255)
+                  )
+
+          for y in range(384,448):
+
+              for x in range(256):
+
+                  shade = random.randint(58,76)
+
+                  img.putpixel(
+                      (x,y),
+                      (shade,shade+5,shade+2,255)
+                  )
+
+          d.rectangle(
+              (0,448,255,463),
+              fill="#386776"
+          )
+
+          for x in range(0,256,8):
+
+              d.rectangle(
+                  (x,448,x+2,455),
+                  fill="#70a7ae"
+              )
+
+          d.rectangle(
+              (0,464,255,479),
+              fill="#e1d297"
+          )
+
+          d.rectangle(
+              (0,480,255,511),
+              fill="#242824"
+          )
+
+          img.save(
+              entity_textures / "leopard_2a6.png"
+          )
+
+          # =====================================
+          # VEHICLE SETTINGS
+          # =====================================
+
+          write(java / "LeopardStats.java", """
+          package com.modernarmor;
+
+          public final class LeopardStats {
+
+              public static final float HEALTH = 1000F;
 
               public static final int MAX_FUEL = 1200;
 
+              public static final int INVENTORY_SIZE = 84;
+
               public static final int CREW_SIZE = 4;
 
-              public static final float MAX_SPEED = 65F;
-
-              public static final float REVERSE_SPEED = 30F;
+              public static final float SPEED = 0.30F;
 
               public static final float MIN_ZOOM = 1F;
 
               public static final float MAX_ZOOM = 16F;
-
-              public static final boolean THERMAL = true;
-
-              public static final boolean NIGHT_VISION = true;
-
-              public static final boolean HEADLIGHTS = true;
 
               public static final String FUEL_TYPE = "diesel";
 
@@ -427,97 +902,849 @@ jobs:
                   OPTICS(100),
                   THERMAL_CAMERA(100),
                   FUEL_TANK(200),
-                  HULL(1500);
+                  HULL(1000);
 
-                  private final int maxHealth;
+                  public final int maxHealth;
 
-                  DamageModule(int maxHealth) {
-                      this.maxHealth = maxHealth;
-                  }
-
-                  public int getMaxHealth() {
-                      return maxHealth;
+                  DamageModule(int health) {
+                      this.maxHealth = health;
                   }
               }
 
-              private Leopard2A6Stats() {}
+              private LeopardStats() {}
           }
           """)
 
-          ru_lang = {
-              "itemGroup.modernarmor":
-                  "Modern Armor — Бронетехника",
+          # =====================================
+          # ENTITY REGISTRATION
+          # =====================================
 
-              "entity.modernarmor.leopard_2a6":
-                  "Leopard 2A6",
+          write(java / "ModEntities.java", """
+          package com.modernarmor;
 
-              "modernarmor.fuel": "Топливо",
-              "modernarmor.health": "Прочность",
-              "modernarmor.engine": "Двигатель",
-              "modernarmor.thermal": "Тепловизор",
-              "modernarmor.inventory": "Инвентарь техники",
-              "modernarmor.driver": "Механик-водитель",
-              "modernarmor.gunner": "Наводчик",
-              "modernarmor.commander": "Командир",
-              "modernarmor.loader": "Заряжающий"
+          import net.minecraft.core.registries.Registries;
+
+          import net.minecraft.world.entity.EntityType;
+          import net.minecraft.world.entity.Mob;
+          import net.minecraft.world.entity.MobCategory;
+
+          import net.minecraft.world.entity.ai.attributes.Attributes;
+
+          import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent;
+          import net.neoforged.neoforge.registries.DeferredRegister;
+
+          import java.util.function.Supplier;
+
+          public final class ModEntities {
+
+              public static final DeferredRegister<EntityType<?>> ENTITIES =
+                  DeferredRegister.create(
+                      Registries.ENTITY_TYPE,
+                      ModernArmor.MOD_ID
+                  );
+
+              public static final Supplier<EntityType<LeopardEntity>>
+                  LEOPARD = ENTITIES.register(
+                      "leopard_2a6",
+
+                      () -> EntityType.Builder
+                          .<LeopardEntity>of(
+                              LeopardEntity::new,
+                              MobCategory.MISC
+                          )
+
+                          .sized(3.0F, 2.2F)
+                          .clientTrackingRange(12)
+                          .updateInterval(2)
+                          .build("modernarmor:leopard_2a6")
+                  );
+
+              public static void attributes(
+                  EntityAttributeCreationEvent event
+              ) {
+
+                  event.put(
+                      LEOPARD.get(),
+
+                      Mob.createMobAttributes()
+
+                          .add(
+                              Attributes.MAX_HEALTH,
+                              LeopardStats.HEALTH
+                          )
+
+                          .add(
+                              Attributes.MOVEMENT_SPEED,
+                              LeopardStats.SPEED
+                          )
+
+                          .add(
+                              Attributes.KNOCKBACK_RESISTANCE,
+                              1.0
+                          )
+
+                          .add(
+                              Attributes.ARMOR,
+                              20.0
+                          )
+
+                          .add(
+                              Attributes.STEP_HEIGHT,
+                              1.0
+                          )
+
+                          .build()
+                  );
+              }
           }
+          """)
 
-          en_lang = {
-              "itemGroup.modernarmor":
-                  "Modern Armor",
+          # =====================================
+          # TANK ENTITY
+          # =====================================
 
-              "entity.modernarmor.leopard_2a6":
-                  "Leopard 2A6",
+          write(java / "LeopardEntity.java", """
+          package com.modernarmor;
 
-              "modernarmor.fuel": "Fuel",
-              "modernarmor.health": "Health",
-              "modernarmor.engine": "Engine",
-              "modernarmor.thermal": "Thermal Vision",
-              "modernarmor.inventory": "Vehicle Inventory",
-              "modernarmor.driver": "Driver",
-              "modernarmor.gunner": "Gunner",
-              "modernarmor.commander": "Commander",
-              "modernarmor.loader": "Loader"
-          }
+          import net.minecraft.world.InteractionHand;
+          import net.minecraft.world.InteractionResult;
 
-          for name, ru, en, texture, count in items:
+          import net.minecraft.world.entity.Entity;
+          import net.minecraft.world.entity.EntityType;
+          import net.minecraft.world.entity.LivingEntity;
+          import net.minecraft.world.entity.PathfinderMob;
 
-              ru_lang[f"item.modernarmor.{name}"] = ru
-              en_lang[f"item.modernarmor.{name}"] = en
+          import net.minecraft.world.entity.player.Player;
+          import net.minecraft.world.level.Level;
+          import net.minecraft.world.phys.Vec3;
 
-              write_json(
-                  assets + f"models/item/{name}.json",
-                  {
-                      "parent": f"minecraft:item/{texture}"
+          import net.minecraft.network.chat.Component;
+
+          public class LeopardEntity extends PathfinderMob {
+
+              public LeopardEntity(
+                  EntityType<? extends LeopardEntity> type,
+                  Level level
+              ) {
+
+                  super(type, level);
+
+                  setPersistenceRequired();
+              }
+
+              @Override
+              protected void registerGoals() {
+              }
+
+              @Override
+              public boolean removeWhenFarAway(
+                  double distance
+              ) {
+                  return false;
+              }
+
+              @Override
+              public boolean isPushable() {
+                  return false;
+              }
+
+              @Override
+              protected boolean canAddPassenger(
+                  Entity passenger
+              ) {
+
+                  return passenger instanceof Player
+                      && getPassengers().size()
+                      < LeopardStats.CREW_SIZE;
+              }
+
+              @Override
+              public LivingEntity getControllingPassenger() {
+
+                  Entity first = getFirstPassenger();
+
+                  if (first instanceof Player player) {
+                      return player;
                   }
+
+                  return null;
+              }
+
+              @Override
+              protected InteractionResult mobInteract(
+                  Player player,
+                  InteractionHand hand
+              ) {
+
+                  if (!level().isClientSide) {
+
+                      if (player.startRiding(this)) {
+
+                          int seat =
+                              getPassengers().indexOf(player);
+
+                          String role = switch (seat) {
+
+                              case 0 -> "modernarmor.driver";
+
+                              case 1 -> "modernarmor.gunner";
+
+                              case 2 -> "modernarmor.commander";
+
+                              default -> "modernarmor.loader";
+                          };
+
+                          player.displayClientMessage(
+                              Component.translatable(role),
+                              true
+                          );
+
+                      } else {
+
+                          player.displayClientMessage(
+                              Component.translatable(
+                                  "modernarmor.full"
+                              ),
+                              true
+                          );
+                      }
+                  }
+
+                  return InteractionResult.sidedSuccess(
+                      level().isClientSide
+                  );
+              }
+
+              @Override
+              protected void tickRidden(
+                  Player player,
+                  Vec3 movement
+              ) {
+
+                  super.tickRidden(player, movement);
+
+                  float steering = player.xxa;
+
+                  float yaw =
+                      getYRot() - steering * 2.5F;
+
+                  setYRot(yaw);
+                  setXRot(0.0F);
+
+                  yBodyRot = yaw;
+                  yHeadRot = yaw;
+              }
+
+              @Override
+              protected Vec3 getRiddenInput(
+                  Player player,
+                  Vec3 movement
+              ) {
+
+                  float forward = player.zza;
+
+                  if (forward < 0) {
+                      forward *= 0.50F;
+                  }
+
+                  return new Vec3(
+                      0.0,
+                      0.0,
+                      forward
+                  );
+              }
+
+              @Override
+              protected float getRiddenSpeed(
+                  Player player
+              ) {
+
+                  return LeopardStats.SPEED;
+              }
+
+              @Override
+              protected void positionRider(
+                  Entity passenger,
+                  Entity.MoveFunction callback
+              ) {
+
+                  int seat =
+                      getPassengers().indexOf(passenger);
+
+                  if (seat < 0) {
+                      return;
+                  }
+
+                  double side = switch (seat) {
+
+                      case 0 -> 0.0;
+                      case 1 -> -0.55;
+                      case 2 -> 0.55;
+                      default -> 0.0;
+                  };
+
+                  double forward = switch (seat) {
+
+                      case 0 -> 1.45;
+                      case 1 -> 0.15;
+                      case 2 -> 0.15;
+                      default -> -1.15;
+                  };
+
+                  double height =
+                      seat == 0 ? 1.4 : 2.12;
+
+                  Vec3 offset = new Vec3(
+                      side,
+                      height,
+                      forward
+                  ).yRot(
+                      (float)Math.toRadians(-getYRot())
+                  );
+
+                  callback.accept(
+                      passenger,
+                      getX() + offset.x,
+                      getY() + offset.y,
+                      getZ() + offset.z
+                  );
+              }
+
+              public float getTurretYaw() {
+
+                  if (getPassengers().size() > 1) {
+
+                      Entity gunner =
+                          getPassengers().get(1);
+
+                      return gunner.getYRot();
+                  }
+
+                  return getYRot();
+              }
+
+              public float getGunPitch() {
+
+                  if (getPassengers().size() > 1) {
+
+                      float pitch =
+                          getPassengers().get(1).getXRot();
+
+                      return Math.max(
+                          -18F,
+                          Math.min(10F, pitch)
+                      );
+                  }
+
+                  return 0F;
+              }
+          }
+          """)
+
+          # =====================================
+          # TANK PLACEMENT ITEM
+          # =====================================
+
+          write(java / "LeopardItem.java", """
+          package com.modernarmor;
+
+          import net.minecraft.core.BlockPos;
+          import net.minecraft.world.InteractionResult;
+
+          import net.minecraft.world.item.Item;
+          import net.minecraft.world.item.context.UseOnContext;
+
+          import net.minecraft.world.level.Level;
+          import net.minecraft.world.entity.player.Player;
+
+          public class LeopardItem extends Item {
+
+              public LeopardItem(Properties properties) {
+                  super(properties);
+              }
+
+              @Override
+              public InteractionResult useOn(
+                  UseOnContext context
+              ) {
+
+                  Level level = context.getLevel();
+
+                  if (level.isClientSide) {
+                      return InteractionResult.SUCCESS;
+                  }
+
+                  Player player = context.getPlayer();
+
+                  BlockPos pos =
+                      context.getClickedPos()
+                          .relative(context.getClickedFace());
+
+                  LeopardEntity tank =
+                      ModEntities.LEOPARD.get().create(level);
+
+                  if (tank == null) {
+                      return InteractionResult.FAIL;
+                  }
+
+                  float yaw =
+                      player == null ? 0F : player.getYRot();
+
+                  tank.moveTo(
+                      pos.getX() + 0.5,
+                      pos.getY(),
+                      pos.getZ() + 0.5,
+                      yaw,
+                      0F
+                  );
+
+                  if (!level.noCollision(tank)) {
+                      return InteractionResult.FAIL;
+                  }
+
+                  if (!level.addFreshEntity(tank)) {
+                      return InteractionResult.FAIL;
+                  }
+
+                  if (player == null
+                      || !player.getAbilities().instabuild) {
+
+                      context.getItemInHand().shrink(1);
+                  }
+
+                  return InteractionResult.SUCCESS;
+              }
+          }
+          """)
+
+          # =====================================
+          # CLIENT EVENTS
+          # =====================================
+
+          write(java / "client/ClientEvents.java", """
+          package com.modernarmor.client;
+
+          import com.modernarmor.ModernArmor;
+          import com.modernarmor.ModEntities;
+
+          import net.neoforged.api.distmarker.Dist;
+          import net.neoforged.bus.api.SubscribeEvent;
+
+          import net.neoforged.fml.common.EventBusSubscriber;
+
+          import net.neoforged.neoforge.client.event.EntityRenderersEvent;
+
+          @EventBusSubscriber(
+              modid = ModernArmor.MOD_ID,
+              bus = EventBusSubscriber.Bus.MOD,
+              value = Dist.CLIENT
+          )
+          public final class ClientEvents {
+
+              @SubscribeEvent
+              public static void registerRenderers(
+                  EntityRenderersEvent.RegisterRenderers event
+              ) {
+
+                  event.registerEntityRenderer(
+                      ModEntities.LEOPARD.get(),
+                      LeopardRenderer::new
+                  );
+              }
+          }
+          """)
+
+          # =====================================
+          # LEOPARD 2A6 MODEL GENERATOR
+          # =====================================
+
+          parts = []
+
+          def box(parent,name,u,v,x,y,z,w,h,depth):
+
+              parts.append(
+                  f'box({parent}, "{name}", '
+                  f'{u}, {v}, '
+                  f'{x}F, {y}F, {z}F, '
+                  f'{w}F, {h}F, {depth}F);'
               )
 
-          write_json(
-              assets + "lang/ru_ru.json",
-              ru_lang
-          )
+          # Main hull
 
-          write_json(
-              assets + "lang/en_us.json",
-              en_lang
-          )
+          box("root","lower_hull",
+              0,0,-17,4,-35,34,10,70)
 
-          write_json(
-              "src/main/resources/pack.mcmeta",
-              {
-                  "pack": {
-                      "pack_format": 34,
-                      "description": "Modern Armor Resources"
-                  }
+          box("root","upper_hull",
+              0,85,-22,12,-38,44,9,76)
+
+          box("root","front_armor",
+              10,165,-20,15,-41,40,5,8)
+
+          box("root","front_upper",
+              0,180,-18,19,-35,36,3,14)
+
+          box("root","rear_armor",
+              15,165,-20,11,35,40,10,5)
+
+          # Tracks and road wheels
+
+          for side in range(2):
+
+              x = -24 if side == 0 else 15
+
+              s = "side_" + str(side)
+
+              box("root",s+"_track_bottom",
+                  0,256,x,0,-35,9,3,70)
+
+              box("root",s+"_track_top",
+                  0,256,x,12,-35,9,3,70)
+
+              box("root",s+"_track_front",
+                  0,270,x,2,-38,9,11,5)
+
+              box("root",s+"_track_rear",
+                  0,270,x,2,33,9,11,5)
+
+              for i in range(7):
+
+                  z = -29 + i*9
+
+                  box("root",s+"_wheel_"+str(i),
+                      0,300,x,3,z,9,9,8)
+
+                  hx = x-1 if side == 0 else x+8
+
+                  box("root",s+"_hub_"+str(i),
+                      0,384,hx,5,z+2,2,5,4)
+
+              for i in range(6):
+
+                  px = -25 if side == 0 else 23
+
+                  box("root",s+"_armor_"+str(i),
+                      i*20,200,
+                      px,10,-36+i*12,
+                      2,10,11)
+
+              for i in range(16):
+
+                  box("root",s+"_tread_"+str(i),
+                      0,300,
+                      x-0.2,0,-34+i*4.3,
+                      9.4,1,2)
+
+          # Engine ventilation
+
+          for i in range(8):
+
+              box("root","engine_grill_"+str(i),
+                  0,384,
+                  -14,21,16+i*2,
+                  28,1,1)
+
+          # Headlights
+
+          box("root","left_light",
+              0,464,-19,17,-42,5,3,2)
+
+          box("root","right_light",
+              0,464,14,17,-42,5,3,2)
+
+          # Driver hatch
+
+          box("root","driver_hatch",
+              50,185,-5,21,-29,10,2,9)
+
+          box("root","driver_glass",
+              0,448,-4,22,-30,8,2,1)
+
+          # Turret
+
+          box("turret","ring",
+              0,384,-13,0,-13,26,2,26)
+
+          box("turret","main",
+              0,0,-17,2,-16,34,10,35)
+
+          box("turret","roof",
+              0,60,-14,12,-13,28,2,28)
+
+          box("turret","rear_storage",
+              0,150,-15,4,18,30,8,10)
+
+          box("turret","left_cheek",
+              45,155,-18,4,-23,13,8,12)
+
+          box("turret","right_cheek",
+              85,155,5,4,-23,13,8,12)
+
+          box("turret","left_tip",
+              0,190,-15,5,-27,10,6,6)
+
+          box("turret","right_tip",
+              50,190,5,5,-27,10,6,6)
+
+          # Hatches
+
+          box("turret","commander_hatch",
+              100,100,4,14,1,9,3,10)
+
+          box("turret","loader_hatch",
+              120,120,-13,14,1,9,2,10)
+
+          # Optics
+
+          box("turret","optics_housing",
+              0,390,7,14,-11,7,6,7)
+
+          box("turret","optics_glass",
+              0,448,8,16,-12,5,3,1)
+
+          box("turret","small_optics",
+              0,390,-11,14,-8,5,4,5)
+
+          box("turret","small_glass",
+              0,448,-10,15,-9,3,2,1)
+
+          # Antennas
+
+          box("turret","antenna_left",
+              0,480,-13,12,15,1,21,1)
+
+          box("turret","antenna_right",
+              0,480,12,12,15,1,19,1)
+
+          # Storage baskets
+
+          for i in range(4):
+
+              box("turret","basket_"+str(i),
+                  0,384,
+                  -14+i*8,5,27,
+                  2,8,2)
+
+          # Decorative cannon model
+
+          box("gun","mantlet",
+              0,170,-5,-4,-10,10,8,11)
+
+          box("gun","barrel_base",
+              10,180,-3,-3,-23,6,6,14)
+
+          box("gun","barrel",
+              20,100,-2,-2,-65,4,4,44)
+
+          box("gun","barrel_middle",
+              30,175,-2.5,-2.5,-43,5,5,8)
+
+          box("gun","barrel_end",
+              0,384,-2.5,-2.5,-68,5,5,4)
+
+          box("gun","barrel_opening",
+              0,480,-1.5,-1.5,-68.2,3,3,1)
+
+          # =====================================
+          # ENTITY RENDERER
+          # =====================================
+
+          renderer = """
+          package com.modernarmor.client;
+
+          import com.modernarmor.LeopardEntity;
+
+          import com.mojang.blaze3d.vertex.PoseStack;
+          import com.mojang.blaze3d.vertex.VertexConsumer;
+          import com.mojang.math.Axis;
+
+          import net.minecraft.client.model.geom.ModelPart;
+          import net.minecraft.client.model.geom.PartPose;
+          import net.minecraft.client.model.geom.builders.CubeListBuilder;
+          import net.minecraft.client.model.geom.builders.LayerDefinition;
+          import net.minecraft.client.model.geom.builders.MeshDefinition;
+          import net.minecraft.client.model.geom.builders.PartDefinition;
+
+          import net.minecraft.client.renderer.MultiBufferSource;
+          import net.minecraft.client.renderer.RenderType;
+
+          import net.minecraft.client.renderer.entity.EntityRenderer;
+          import net.minecraft.client.renderer.entity.EntityRendererProvider;
+
+          import net.minecraft.client.renderer.texture.OverlayTexture;
+
+          import net.minecraft.resources.ResourceLocation;
+
+          public class LeopardRenderer
+              extends EntityRenderer<LeopardEntity> {
+
+              private static final ResourceLocation TEXTURE =
+                  ResourceLocation.fromNamespaceAndPath(
+                      "modernarmor",
+                      "textures/entity/leopard_2a6.png"
+                  );
+
+              private final ModelPart model;
+              private final ModelPart turret;
+              private final ModelPart gun;
+
+              public LeopardRenderer(
+                  EntityRendererProvider.Context context
+              ) {
+
+                  super(context);
+
+                  shadowRadius = 1.8F;
+
+                  model = createModel().bakeRoot();
+
+                  turret = model.getChild("turret");
+
+                  gun = turret.getChild("gun");
               }
+
+              private static void box(
+                  PartDefinition parent,
+                  String name,
+                  int u,
+                  int v,
+                  float x,
+                  float y,
+                  float z,
+                  float width,
+                  float height,
+                  float depth
+              ) {
+
+                  parent.addOrReplaceChild(
+
+                      name,
+
+                      CubeListBuilder.create()
+                          .texOffs(u, v)
+
+                          .addBox(
+                              x, y, z,
+                              width, height, depth
+                          ),
+
+                      PartPose.ZERO
+                  );
+              }
+
+              private static LayerDefinition createModel() {
+
+                  MeshDefinition mesh =
+                      new MeshDefinition();
+
+                  PartDefinition root =
+                      mesh.getRoot();
+
+                  PartDefinition turret =
+                      root.addOrReplaceChild(
+                          "turret",
+                          CubeListBuilder.create(),
+                          PartPose.offset(0,21,0)
+                      );
+
+                  PartDefinition gun =
+                      turret.addOrReplaceChild(
+                          "gun",
+                          CubeListBuilder.create(),
+                          PartPose.offset(0,8,-15)
+                      );
+
+                  // GENERATED_MODEL_PARTS
+
+                  return LayerDefinition.create(
+                      mesh,
+                      256,
+                      512
+                  );
+              }
+
+              @Override
+              public void render(
+                  LeopardEntity entity,
+                  float entityYaw,
+                  float partialTick,
+                  PoseStack pose,
+                  MultiBufferSource buffers,
+                  int light
+              ) {
+
+                  pose.pushPose();
+
+                  pose.mulPose(
+                      Axis.YP.rotationDegrees(
+                          180F - entityYaw
+                      )
+                  );
+
+                  turret.yRot =
+                      (float)Math.toRadians(
+                          entityYaw - entity.getTurretYaw()
+                      );
+
+                  gun.xRot =
+                      (float)Math.toRadians(
+                          -entity.getGunPitch()
+                      );
+
+                  VertexConsumer consumer =
+                      buffers.getBuffer(
+                          RenderType.entityCutout(TEXTURE)
+                      );
+
+                  model.render(
+                      pose,
+                      consumer,
+                      light,
+                      OverlayTexture.NO_OVERLAY
+                  );
+
+                  pose.popPose();
+
+                  super.render(
+                      entity,
+                      entityYaw,
+                      partialTick,
+                      pose,
+                      buffers,
+                      light
+                  );
+              }
+
+              @Override
+              public ResourceLocation getTextureLocation(
+                  LeopardEntity entity
+              ) {
+
+                  return TEXTURE;
+              }
+          }
+          """
+
+          renderer = renderer.replace(
+              "// GENERATED_MODEL_PARTS",
+              "\n                  ".join(parts)
           )
 
-          print("================================")
-          print("MODERN ARMOR PROJECT GENERATED")
-          print("Minecraft 1.21.1")
-          print("NeoForge")
-          print("Version 0.1.0")
-          print("================================")
+          write(
+              java / "client/LeopardRenderer.java",
+              renderer
+          )
+
+          # =====================================
+          # FINISH
+          # =====================================
+
+          print("======================================")
+          print("MODERN ARMOR 0.2.0")
+          print("MINECRAFT 1.21.1 NEOFORGE")
+          print("ITEM TEXTURES: 16")
+          print("MODEL PARTS:", len(parts))
+          print("LEOPARD 2A6 PROJECT GENERATED")
+          print("======================================")
           PY
 
       - name: Create source archive
@@ -527,8 +1754,14 @@ jobs:
       - name: Upload source code
         uses: actions/upload-artifact@v4
         with:
-          name: ModernArmor-Source-Code
+          name: ModernArmor-0.2.0-Source
           path: ModernArmor-Source.zip
+
+      - name: Upload generated textures
+        uses: actions/upload-artifact@v4
+        with:
+          name: ModernArmor-0.2.0-Textures
+          path: ModernArmor/src/main/resources/assets/modernarmor/textures/
 
       - name: Build Modern Armor JAR
         working-directory: ModernArmor
@@ -538,6 +1771,6 @@ jobs:
       - name: Upload finished JAR
         uses: actions/upload-artifact@v4
         with:
-          name: ModernArmor-1.21.1-NeoForge
+          name: ModernArmor-0.2.0-NeoForge-1.21.1
           path: ModernArmor/build/libs/*.jar
           if-no-files-found: error
