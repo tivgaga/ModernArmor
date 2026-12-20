@@ -29,7 +29,7 @@ jobs:
       - name: Install texture generator
         run: |
           python3 -m venv "$RUNNER_TEMP/armor-env"
-          "$RUNNER_TEMP/armor-env/bin/pip" install Pillow==11.2.1
+          "$RUNNER_TEMP/armor-env/bin/pip" install --only-binary=:all: Pillow
 
       - name: Generate Modern Armor 0.2.0
         run: |
