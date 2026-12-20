@@ -1,0 +1,1376 @@
+name: Modern Armor 0.3.1 Leopard Fix
+
+on:
+  push:
+    paths:
+      - '.github/workflows/update031.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download repository
+        uses: actions/checkout@v4
+
+      - name: Install Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install libraries
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --only-binary=:all: Pillow PyYAML numpy soundfile
+
+      - name: Restore Modern Armor 0.2.0 and 0.3.0
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import yaml
+          import subprocess
+          import sys
+
+          def run_generator(filename, step_name):
+
+              path = Path(".github/workflows") / filename
+
+              if not path.exists():
+                  raise RuntimeError(
+                      f"Missing workflow: {filename}"
+                  )
+
+              workflow = yaml.safe_load(
+                  path.read_text(encoding="utf-8")
+              )
+
+              steps = workflow["jobs"]["build"]["steps"]
+
+              for step in steps:
+
+                  if step.get("name") != step_name:
+                      continue
+
+                  lines = step["run"].splitlines()
+
+                  start = next(
+                      i for i,line in enumerate(lines)
+                      if "<<'PY'" in line
+                  )
+
+                  end = next(
+                      i for i in range(start+1,len(lines))
+                      if lines[i].strip() == "PY"
+                  )
+
+                  code = "\n".join(lines[start+1:end])
+
+                  generator = Path(
+                      "generator_" + path.stem + ".py"
+                  )
+
+                  generator.write_text(
+                      code,
+                      encoding="utf-8"
+                  )
+
+                  subprocess.run(
+                      [sys.executable,str(generator)],
+                      check=True
+                  )
+
+                  print("Restored:",step_name)
+                  return
+
+              raise RuntimeError(
+                  "Cannot find step: " + step_name
+              )
+
+          run_generator(
+              "build.yml",
+              "Generate Modern Armor 0.2.0"
+          )
+
+          run_generator(
+              "update030.yml",
+              "Generate Modern Armor 0.3.0"
+          )
+          PY
+
+      - name: Generate Modern Armor 0.3.1
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          import textwrap
+          import json
+          import numpy as np
+          import soundfile as sf
+
+          root = Path("ModernArmor")
+          java = root / "src/main/java/com/modernarmor"
+          client = java / "client"
+
+          res = root / "src/main/resources"
+          assets = res / "assets/modernarmor"
+
+          tank = java / "LeopardEntity.java"
+          renderer = client / "LeopardRenderer.java"
+          controls = client / "TankControls.java"
+
+          def read(path):
+              return Path(path).read_text(encoding="utf-8")
+
+          def write(path,content):
+              path = Path(path)
+
+              path.parent.mkdir(
+                  parents=True,
+                  exist_ok=True
+              )
+
+              path.write_text(
+                  textwrap.dedent(content).strip()+"\n",
+                  encoding="utf-8"
+              )
+
+              print("Updated:",path)
+
+          def replace(path,old,new):
+
+              data = read(path)
+
+              if old not in data:
+                  raise RuntimeError(
+                      "Missing code in " + str(path)
+                      + ": " + old
+                  )
+
+              write(path,data.replace(old,new))
+
+          def append_class(path,content):
+
+              data = read(path).rstrip()
+
+              if not data.endswith("}"):
+                  raise RuntimeError("Invalid Java source")
+
+              write(
+                  path,
+                  data[:-1]+"\n"+content+"\n}"
+              )
+
+          # =====================================
+          # VERSION
+          # =====================================
+
+          replace(
+              root / "gradle.properties",
+              "mod_version=0.3.0",
+              "mod_version=0.3.1"
+          )
+
+          replace(
+              res / "META-INF/neoforge.mods.toml",
+              'version="0.3.0"',
+              'version="0.3.1"'
+          )
+
+          replace(
+              java / "ModernArmor.java",
+              'LOGGER.info("Modern Armor 0.3.0 loaded!");',
+              '''
+              ModSounds.SOUNDS.register(eventBus);
+              LOGGER.info("Modern Armor 0.3.1 loaded!");
+              '''
+          )
+
+          # =====================================
+          # REMOVE FOOTSTEPS
+          # =====================================
+
+          append_class(tank, """
+              @Override
+              protected void playStepSound(
+                  net.minecraft.core.BlockPos position,
+                  net.minecraft.world.level.block.state.BlockState state
+              ) {
+                  // Vehicles do not produce mob footsteps.
+              }
+          """)
+
+          # =====================================
+          # ENGINE SOUND GENERATOR
+          # =====================================
+
+          sounds = assets / "sounds"
+          sounds.mkdir(parents=True,exist_ok=True)
+
+          rate = 44100
+          seconds = 4
+          n = rate * seconds
+
+          t = np.arange(n,dtype=np.float64) / rate
+
+          rng = np.random.default_rng(2606)
+
+          engine = np.zeros_like(t)
+
+          for frequency,volume in [
+              (35,0.34),
+              (70,0.22),
+              (105,0.12),
+              (140,0.10),
+              (210,0.07),
+              (280,0.04),
+              (350,0.025)
+          ]:
+
+              engine += np.sin(
+                  2*np.pi*frequency*t
+              )*volume
+
+          pulse = (
+              0.8
+              + 0.14*np.sin(2*np.pi*8*t)
+              + 0.06*np.sin(2*np.pi*16*t)
+          )
+
+          engine *= pulse
+
+          noise = rng.normal(
+              0,
+              0.08,
+              n
+          )
+
+          noise = np.convolve(
+              noise,
+              np.ones(12)/12,
+              mode="same"
+          )
+
+          engine += noise
+
+          engine = np.tanh(engine*1.5)*0.65
+
+          sf.write(
+              sounds / "leopard_engine.ogg",
+              engine.astype(np.float32),
+              rate,
+              format="OGG",
+              subtype="VORBIS"
+          )
+
+          write(
+              assets / "sounds.json",
+              json.dumps(
+                  {
+                      "leopard_engine":{
+                          "sounds":[
+                              {
+                                  "name":
+                                      "modernarmor:leopard_engine",
+                                  "stream":False,
+                                  "volume":1.0,
+                                  "pitch":1.0
+                              }
+                          ]
+                      }
+                  },
+                  indent=2
+              )
+          )
+
+          # =====================================
+          # SOUND REGISTRATION
+          # =====================================
+
+          write(java / "ModSounds.java", """
+          package com.modernarmor;
+
+          import net.minecraft.core.registries.Registries;
+          import net.minecraft.resources.ResourceLocation;
+          import net.minecraft.sounds.SoundEvent;
+
+          import net.neoforged.neoforge.registries.DeferredRegister;
+
+          import java.util.function.Supplier;
+
+          public final class ModSounds {
+
+              public static final DeferredRegister<SoundEvent> SOUNDS =
+                  DeferredRegister.create(
+                      Registries.SOUND_EVENT,
+                      ModernArmor.MOD_ID
+                  );
+
+              public static final Supplier<SoundEvent> ENGINE =
+                  SOUNDS.register(
+                      "leopard_engine",
+                      () -> SoundEvent.createVariableRangeEvent(
+                          ResourceLocation.fromNamespaceAndPath(
+                              ModernArmor.MOD_ID,
+                              "leopard_engine"
+                          )
+                      )
+                  );
+          }
+          """)
+
+          # =====================================
+          # LOOPING ENGINE
+          # =====================================
+
+          write(client / "LeopardEngineSound.java", """
+          package com.modernarmor.client;
+
+          import com.modernarmor.LeopardEntity;
+          import com.modernarmor.ModSounds;
+
+          import net.minecraft.client.resources.sounds.AbstractTickableSoundInstance;
+
+          import net.minecraft.sounds.SoundSource;
+          import net.minecraft.util.RandomSource;
+
+          public final class LeopardEngineSound
+              extends AbstractTickableSoundInstance {
+
+              private final LeopardEntity tank;
+
+              public LeopardEngineSound(
+                  LeopardEntity tank
+              ) {
+
+                  super(
+                      ModSounds.ENGINE.get(),
+                      SoundSource.NEUTRAL,
+                      RandomSource.create()
+                  );
+
+                  this.tank = tank;
+
+                  this.looping = true;
+                  this.delay = 0;
+
+                  this.volume = 0.3F;
+                  this.pitch = 0.8F;
+
+                  this.x = tank.getX();
+                  this.y = tank.getY();
+                  this.z = tank.getZ();
+              }
+
+              public LeopardEntity vehicle() {
+                  return tank;
+              }
+
+              public void shutdown() {
+                  stop();
+              }
+
+              @Override
+              public void tick() {
+
+                  if (!tank.isAlive()
+                      || tank.isRemoved()
+                      || tank.getPassengers().isEmpty()) {
+
+                      stop();
+                      return;
+                  }
+
+                  x = tank.getX();
+                  y = tank.getY();
+                  z = tank.getZ();
+
+                  float speed = (float)
+                      tank.getDeltaMovement()
+                          .horizontalDistance();
+
+                  float amount =
+                      Math.min(1.0F,speed*4.0F);
+
+                  float targetPitch =
+                      0.78F + amount*0.60F;
+
+                  float targetVolume =
+                      0.30F + amount*0.32F;
+
+                  pitch +=
+                      (targetPitch-pitch)*0.12F;
+
+                  volume +=
+                      (targetVolume-volume)*0.12F;
+              }
+          }
+          """)
+
+          # =====================================
+          # START ENGINE WHEN RIDING
+          # =====================================
+
+          replace(
+              controls,
+              "private static boolean scope = false;",
+              """
+              private static boolean scope = false;
+
+              private static boolean lastG = false;
+
+              private static LeopardEngineSound engineSound;
+              """
+          )
+
+          replace(
+              controls,
+              "LeopardEntity vehicle = tank();",
+              "LeopardEntity vehicle = tank();"
+          )
+
+          data = read(controls)
+
+          marker = "LeopardEntity vehicle = tank();"
+
+          index = data.index(marker)+len(marker)
+
+          data = data[:index]+"""
+
+                  if (engineSound != null
+                      && (engineSound.vehicle() != vehicle
+                          || engineSound.isStopped())) {
+
+                      engineSound.shutdown();
+                      engineSound = null;
+                  }
+
+                  if (vehicle != null
+                      && engineSound == null) {
+
+                      engineSound =
+                          new LeopardEngineSound(vehicle);
+
+                      mc.getSoundManager().play(engineSound);
+                  }
+
+                  if (vehicle == null) {
+                      lastG = false;
+                  }
+
+          """+data[index:]
+
+          write(controls,data)
+
+          # =====================================
+          # AUTOMATIC OPTICS
+          # =====================================
+
+          data = read(controls)
+
+          start = data.index(
+              "if (!vehicle.canOperate(mc.player)"
+          )
+
+          end = data.index(
+              "double target =",start
+          )
+
+          data = data[:start]+"""
+                  scope =
+                      vehicle.canOperate(mc.player)
+                      && mc.options.getCameraType()
+                          .isFirstPerson();
+
+                  if (!scope) {
+                      zoomIndex = 0;
+                  }
+
+          """+data[end:]
+
+          write(controls,data)
+
+          # =====================================
+          # BACKUP FIRE KEY
+          # =====================================
+
+          replace(
+              controls,
+              "lastZ = keyZ;",
+              """
+              boolean keyG =
+                  GLFW.glfwGetKey(
+                      window,
+                      GLFW.GLFW_KEY_G
+                  ) == GLFW.GLFW_PRESS;
+
+              if (keyG
+                  && !lastG
+                  && vehicle.canOperate(mc.player)) {
+
+                  send(0);
+              }
+
+              lastG = keyG;
+              lastZ = keyZ;
+              """
+          )
+
+          # =====================================
+          # MOUSE BUTTONS
+          # =====================================
+
+          data = read(controls)
+
+          start = data.index(
+              "@SubscribeEvent",
+              data.index("lastI = keyI;")
+          )
+
+          end = data.index(
+              "@SubscribeEvent",
+              start+20
+          )
+
+          mouse = """
+              @SubscribeEvent
+              public static void mouse(
+                  InputEvent.MouseButton.Pre event
+              ) {
+
+                  Minecraft mc = Minecraft.getInstance();
+
+                  LeopardEntity vehicle = tank();
+
+                  if (vehicle == null
+                      || mc.screen != null
+                      || !vehicle.canOperate(mc.player)) {
+                      return;
+                  }
+
+                  if (event.getAction()
+                      != GLFW.GLFW_PRESS) {
+                      return;
+                  }
+
+                  if (event.getButton()
+                      == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
+
+                      if (scope) {
+
+                          event.setCanceled(true);
+
+                          zoomIndex = 0;
+                          smoothZoom = 1.0;
+                      }
+
+                      return;
+                  }
+
+                  if (event.getButton()
+                      == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+
+                      event.setCanceled(true);
+
+                      send(0);
+                  }
+              }
+
+          """
+
+          data = data[:start]+mouse+data[end:]
+
+          write(controls,data)
+
+          # =====================================
+          # REPLACE ORIGINAL HUD
+          # =====================================
+
+          data = read(controls)
+
+          marker = "public static void layer("
+
+          position = data.index(marker)
+
+          start = data.rfind(
+              "@SubscribeEvent",0,position
+          )
+
+          data = data[:start]
+
+          hud = """
+              @SubscribeEvent
+              public static void layer(
+                  RenderGuiLayerEvent.Pre event
+              ) {
+
+                  if (tank() == null) {
+                      return;
+                  }
+
+                  String path =
+                      event.getName().getPath();
+
+                  if (path.equals("vehicle_health")
+                      || path.equals("jump_meter")) {
+
+                      event.setCanceled(true);
+                      return;
+                  }
+
+                  if (!scope) {
+                      return;
+                  }
+
+                  if (path.equals("crosshair")
+                      || path.equals("hotbar")
+                      || path.equals("experience_bar")
+                      || path.equals("player_health")
+                      || path.equals("food_level")
+                      || path.equals("armor_level")
+                      || path.equals("selected_item_name")
+                      || path.equals("air_level")
+                      || path.equals("experience_level")) {
+
+                      event.setCanceled(true);
+                  }
+              }
+
+              @SubscribeEvent
+              public static void hud(
+                  RenderGuiEvent.Post event
+              ) {
+
+                  Minecraft mc = Minecraft.getInstance();
+
+                  LeopardEntity vehicle = tank();
+
+                  if (vehicle == null
+                      || mc.screen != null
+                      || mc.options.hideGui) {
+                      return;
+                  }
+
+                  GuiGraphics g =
+                      event.getGuiGraphics();
+
+                  int w = g.guiWidth();
+                  int h = g.guiHeight();
+
+                  int cx = w/2;
+                  int cy = h/2;
+
+                  int green = 0xFF91FF9D;
+                  int pale = 0xFFD3EAD5;
+                  int black = 0xFF050706;
+                  int panel = 0xFF101713;
+                  int edge = 0xFF435449;
+                  int red = 0xFFFF4848;
+                  int yellow = 0xFFFFD258;
+
+                  int hp = Math.round(
+                      vehicle.getHealth()
+                      / vehicle.getMaxHealth()
+                      * 100F
+                  );
+
+                  int speed = (int)Math.round(
+                      vehicle.getDeltaMovement()
+                          .horizontalDistance()
+                          * 72.0
+                  );
+
+                  int reload =
+                      vehicle.getReloadTicks();
+
+                  String ammunition =
+                      vehicle.getAmmoName();
+
+                  String count =
+                      mc.player.getAbilities().instabuild
+                      ? "INF"
+                      : Integer.toString(
+                          vehicle.getAmmoCount()
+                      );
+
+                  boolean gunner =
+                      vehicle.canOperate(mc.player);
+
+                  if (!scope) {
+
+                      g.fill(
+                          5,h-97,
+                          153,h-42,
+                          0xDE071009
+                      );
+
+                      g.drawString(
+                          mc.font,
+                          "LEOPARD 2A6 / 0.3.1",
+                          10,h-92,
+                          green
+                      );
+
+                      g.drawString(
+                          mc.font,
+                          "HP: "+hp+"%",
+                          10,h-80,
+                          pale
+                      );
+
+                      g.drawString(
+                          mc.font,
+                          speed+" км/ч",
+                          10,h-68,
+                          pale
+                      );
+
+                      g.drawString(
+                          mc.font,
+                          gunner
+                              ? "G: выстрел | I: БК"
+                              : "Место экипажа",
+                          10,h-56,
+                          yellow
+                      );
+
+                      return;
+                  }
+
+                  int side = Math.max(
+                      12,
+                      w/25
+                  );
+
+                  int top = 26;
+                  int bottom = 37;
+
+                  // Opaque optical housing
+
+                  g.fill(
+                      0,0,w,top,
+                      black
+                  );
+
+                  g.fill(
+                      0,h-bottom,w,h,
+                      black
+                  );
+
+                  g.fill(
+                      0,top,
+                      side,h-bottom,
+                      black
+                  );
+
+                  g.fill(
+                      w-side,top,
+                      w,h-bottom,
+                      black
+                  );
+
+                  // Shaded edges
+
+                  for (int i=0;i<8;i++) {
+
+                      int alpha = 150-i*16;
+
+                      int shade =
+                          (alpha<<24)|0x000405;
+
+                      g.fill(
+                          side+i,top,
+                          side+i+1,h-bottom,
+                          shade
+                      );
+
+                      g.fill(
+                          w-side-i-1,top,
+                          w-side-i,h-bottom,
+                          shade
+                      );
+                  }
+
+                  // Inner frame
+
+                  g.fill(
+                      side,top,
+                      w-side,top+1,
+                      edge
+                  );
+
+                  g.fill(
+                      side,h-bottom-1,
+                      w-side,h-bottom,
+                      edge
+                  );
+
+                  g.fill(
+                      side,top,
+                      side+1,h-bottom,
+                      edge
+                  );
+
+                  g.fill(
+                      w-side-1,top,
+                      w-side,h-bottom,
+                      edge
+                  );
+
+                  // Decorative optic corners
+
+                  for (int i=0;i<14;i++) {
+
+                      g.fill(
+                          side,top+i,
+                          side+14-i,top+i+1,
+                          black
+                      );
+
+                      g.fill(
+                          w-side-14+i,top+i,
+                          w-side,top+i+1,
+                          black
+                      );
+
+                      g.fill(
+                          side,h-bottom-i-1,
+                          side+14-i,h-bottom-i,
+                          black
+                      );
+
+                      g.fill(
+                          w-side-14+i,h-bottom-i-1,
+                          w-side,h-bottom-i,
+                          black
+                      );
+                  }
+
+                  // Central sight
+
+                  int radius =
+                      Math.min(65,w/5);
+
+                  int vertical =
+                      Math.min(44,h/6);
+
+                  // Dark outline
+
+                  g.fill(
+                      cx-radius,cy-1,
+                      cx-5,cy+2,
+                      0xB0000000
+                  );
+
+                  g.fill(
+                      cx+5,cy-1,
+                      cx+radius,cy+2,
+                      0xB0000000
+                  );
+
+                  g.fill(
+                      cx-1,cy-vertical,
+                      cx+2,cy-5,
+                      0xB0000000
+                  );
+
+                  g.fill(
+                      cx-1,cy+5,
+                      cx+2,cy+vertical,
+                      0xB0000000
+                  );
+
+                  // Green sight
+
+                  g.fill(
+                      cx-radius,cy,
+                      cx-5,cy+1,
+                      green
+                  );
+
+                  g.fill(
+                      cx+5,cy,
+                      cx+radius,cy+1,
+                      green
+                  );
+
+                  g.fill(
+                      cx,cy-vertical,
+                      cx+1,cy-5,
+                      green
+                  );
+
+                  g.fill(
+                      cx,cy+5,
+                      cx+1,cy+vertical,
+                      green
+                  );
+
+                  // Center dot
+
+                  g.fill(
+                      cx-2,cy-2,
+                      cx+3,cy+3,
+                      0xCC000000
+                  );
+
+                  g.fill(
+                      cx-1,cy-1,
+                      cx+2,cy+2,
+                      red
+                  );
+
+                  // Sight markings
+
+                  for (int i=1;i<=5;i++) {
+
+                      int offset = i*10;
+
+                      if (offset >= radius) {
+                          continue;
+                      }
+
+                      int size = i%2==0 ? 5 : 3;
+
+                      g.fill(
+                          cx-offset,cy-size,
+                          cx-offset+1,cy+size+1,
+                          green
+                      );
+
+                      g.fill(
+                          cx+offset,cy-size,
+                          cx+offset+1,cy+size+1,
+                          green
+                      );
+                  }
+
+                  for (int i=1;i<=3;i++) {
+
+                      int offset = i*10;
+
+                      if (offset >= vertical) {
+                          continue;
+                      }
+
+                      g.fill(
+                          cx-4,cy+offset,
+                          cx+5,cy+offset+1,
+                          green
+                      );
+                  }
+
+                  // Header
+
+                  g.fill(
+                      5,4,
+                      w-5,top-4,
+                      panel
+                  );
+
+                  g.drawString(
+                      mc.font,
+                      "LEOPARD 2A6",
+                      11,9,
+                      green
+                  );
+
+                  if (w >= 300) {
+
+                      g.drawCenteredString(
+                          mc.font,
+                          "OPTICS  0.3.1",
+                          cx,9,
+                          pale
+                      );
+                  }
+
+                  g.drawString(
+                      mc.font,
+                      "ZOOM "+ZOOM[zoomIndex]+"x",
+                      w-77,9,
+                      green
+                  );
+
+                  // Bottom interface
+
+                  g.fill(
+                      5,h-32,
+                      w-5,h-4,
+                      panel
+                  );
+
+                  g.drawString(
+                      mc.font,
+                      ammunition+": "+count,
+                      12,h-28,
+                      yellow
+                  );
+
+                  g.drawString(
+                      mc.font,
+                      "HP: "+hp+"%",
+                      12,h-15,
+                      green
+                  );
+
+                  g.drawCenteredString(
+                      mc.font,
+                      speed+" км/ч",
+                      cx,h-15,
+                      pale
+                  );
+
+                  g.drawString(
+                      mc.font,
+                      "Z: смена",
+                      w-74,h-28,
+                      pale
+                  );
+
+                  g.drawString(
+                      mc.font,
+                      "I: БК",
+                      w-74,h-15,
+                      pale
+                  );
+
+                  // Reload indicator
+
+                  int statusY =
+                      Math.min(cy+50,h-57);
+
+                  g.fill(
+                      cx-55,statusY-3,
+                      cx+55,statusY+11,
+                      0xBB050806
+                  );
+
+                  if (reload > 0) {
+
+                      String seconds =
+                          String.format(
+                              java.util.Locale.ROOT,
+                              "%.1f",
+                              reload/20.0
+                          );
+
+                      g.drawCenteredString(
+                          mc.font,
+                          "ЗАРЯДКА "+seconds,
+                          cx,statusY,
+                          yellow
+                      );
+
+                      g.fill(
+                          cx-45,statusY+13,
+                          cx+45,statusY+17,
+                          black
+                      );
+
+                      int progress =
+                          (80-reload)*90/80;
+
+                      g.fill(
+                          cx-45,statusY+13,
+                          cx-45+progress,statusY+17,
+                          green
+                      );
+
+                      if (reload >= 78) {
+
+                          g.fill(
+                              side,top,
+                              w-side,h-bottom,
+                              0x30FFCC77
+                          );
+                      }
+
+                  } else {
+
+                      boolean empty =
+                          vehicle.getAmmoCount()==0
+                          && !mc.player.getAbilities()
+                              .instabuild;
+
+                      g.drawCenteredString(
+                          mc.font,
+                          empty
+                              ? "НЕТ СНАРЯДОВ"
+                              : "ГОТОВ",
+                          cx,statusY,
+                          empty ? red : green
+                      );
+                  }
+
+                  g.drawCenteredString(
+                      mc.font,
+                      "ЛКМ / G",
+                      cx,h-28,
+                      green
+                  );
+              }
+          }
+          """
+
+          write(controls,data+hud)
+
+          # =====================================
+          # TANK TEXTURE IMPROVEMENTS
+          # =====================================
+
+          texture = (
+              assets
+              / "textures/entity/leopard_2a6.png"
+          )
+
+          image = Image.open(texture).convert("RGBA")
+
+          pixels = image.load()
+
+          rng = np.random.default_rng(3101)
+
+          for y in range(256):
+
+              for x in range(256):
+
+                  r,g,b,a = pixels[x,y]
+
+                  grain = int(
+                      rng.integers(-4,5)
+                  )
+
+                  r = min(
+                      255,max(0,int(r*1.15)+grain)
+                  )
+
+                  g = min(
+                      255,max(0,int(g*1.17)+grain)
+                  )
+
+                  b = min(
+                      255,max(0,int(b*1.12)+grain)
+                  )
+
+                  pixels[x,y]=(r,g,b,a)
+
+          # Track highlights
+
+          for y in range(256,384):
+
+              for x in range(256):
+
+                  r,g,b,a = pixels[x,y]
+
+                  if x%8 == 0 or y%7 == 0:
+
+                      pixels[x,y]=(
+                          min(255,r+11),
+                          min(255,g+11),
+                          min(255,b+11),
+                          a
+                      )
+
+          # Dedicated rear lamp area
+
+          for y in range(480,496):
+
+              for x in range(128,192):
+
+                  pixels[x,y]=(
+                      180 + int(rng.integers(0,35)),
+                      27,
+                      21,
+                      255
+                  )
+
+          image.save(texture)
+
+          # =====================================
+          # NEW THREE-DIMENSIONAL DETAILS
+          # =====================================
+
+          additions = []
+
+          def box(parent,name,u,v,x,y,z,w,h,d):
+
+              additions.append(
+                  f'box({parent},"{name}",'
+                  f'{u},{v},'
+                  f'{x}F,{y}F,{z}F,'
+                  f'{w}F,{h}F,{d}F);'
+              )
+
+          # Rear lights
+
+          box(
+              "root","rear_light_left",
+              128,480,
+              -19,16,40,
+              5,3,1
+          )
+
+          box(
+              "root","rear_light_right",
+              128,480,
+              14,16,40,
+              5,3,1
+          )
+
+          # Rear metal plate
+
+          box(
+              "root","rear_grill_base",
+              0,384,
+              -12,11,40,
+              24,8,1
+          )
+
+          # Rear ventilation
+
+          for i in range(5):
+
+              box(
+                  "root",
+                  "rear_grill_"+str(i),
+                  0,480,
+                  -10,12+i*1.3,41,
+                  20,0.7,0.7
+              )
+
+          # Side panel highlights
+
+          for side in range(2):
+
+              x = -25.5 if side == 0 else 25
+
+              for i in range(6):
+
+                  z = -34+i*12
+
+                  box(
+                      "root",
+                      f"panel_bolt_{side}_{i}",
+                      0,384,
+                      x,16,z,
+                      0.5,2,2
+                  )
+
+                  box(
+                      "root",
+                      f"panel_trim_{side}_{i}",
+                      0,384,
+                      x,19,z-1,
+                      0.5,0.6,9
+                  )
+
+          # Storage crates
+
+          for i in range(3):
+
+              box(
+                  "turret",
+                  "storage_crate_"+str(i),
+                  40+i*15,80,
+                  -13+i*9,6,27,
+                  8,6,4
+              )
+
+              box(
+                  "turret",
+                  "storage_strap_"+str(i),
+                  0,384,
+                  -10+i*9,6,31,
+                  1,6,0.5
+              )
+
+          # Extra hatch handles
+
+          box(
+              "turret","hatch_handle_1",
+              0,384,
+              6,17,4,
+              4,1,1
+          )
+
+          box(
+              "turret","hatch_handle_2",
+              0,384,
+              -11,16,4,
+              4,1,1
+          )
+
+          # Front protection details
+
+          box(
+              "root","front_metal_left",
+              0,384,
+              -20,14,-42,
+              4,2,1
+          )
+
+          box(
+              "root","front_metal_right",
+              0,384,
+              16,14,-42,
+              4,2,1
+          )
+
+          replace(
+              renderer,
+              "return LayerDefinition.create(",
+              "\n".join(additions)
+              + "\nreturn LayerDefinition.create("
+          )
+
+          # =====================================
+          # FINISH
+          # =====================================
+
+          print("====================================")
+          print("MODERN ARMOR 0.3.1")
+          print("AUTOMATIC OPTICS ENABLED")
+          print("BACKUP G FIRE KEY ADDED")
+          print("ENGINE SOUND GENERATED")
+          print("FOOTSTEPS OVERRIDDEN")
+          print("NEW MODEL PARTS:",len(additions))
+          print("====================================")
+          PY
+
+      - name: Upload source
+        uses: actions/upload-artifact@v4
+        with:
+          name: ModernArmor-0.3.1-Source
+          path: ModernArmor/
+
+      - name: Upload textures and sounds
+        uses: actions/upload-artifact@v4
+        with:
+          name: ModernArmor-0.3.1-Assets
+          path: ModernArmor/src/main/resources/assets/modernarmor/
+
+      - name: Build Modern Armor 0.3.1
+        working-directory: ModernArmor
+        run: |
+          gradle build --no-daemon --stacktrace
+
+      - name: Upload finished JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: ModernArmor-0.3.1-NeoForge-1.21.1
+          path: ModernArmor/build/libs/*.jar
+          if-no-files-found: error
