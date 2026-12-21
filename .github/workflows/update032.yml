@@ -1,0 +1,1339 @@
+name: Modern Armor 0.3.2 Camera and Animation
+
+on:
+  push:
+    paths:
+      - '.github/workflows/update032.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download repository
+        uses: actions/checkout@v4
+
+      - name: Install Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install libraries
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --only-binary=:all: Pillow PyYAML numpy soundfile
+
+      - name: Restore previous versions
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import yaml
+          import subprocess
+          import sys
+
+          def generate(filename,step_name):
+
+              file = Path(".github/workflows") / filename
+
+              if not file.exists():
+                  raise RuntimeError(
+                      "Missing file: " + filename
+                  )
+
+              workflow = yaml.safe_load(
+                  file.read_text(encoding="utf-8")
+              )
+
+              steps = workflow["jobs"]["build"]["steps"]
+
+              for step in steps:
+
+                  if step.get("name") != step_name:
+                      continue
+
+                  lines = step["run"].splitlines()
+
+                  start = next(
+                      i for i,line in enumerate(lines)
+                      if "<<'PY'" in line
+                  )
+
+                  end = next(
+                      i for i in range(start+1,len(lines))
+                      if lines[i].strip()=="PY"
+                  )
+
+                  content = "\n".join(
+                      lines[start+1:end]
+                  )
+
+                  script = Path(
+                      "generator_"+file.stem+".py"
+                  )
+
+                  script.write_text(
+                      content,
+                      encoding="utf-8"
+                  )
+
+                  subprocess.run(
+                      [sys.executable,str(script)],
+                      check=True
+                  )
+
+                  print("Restored:",step_name)
+                  return
+
+              raise RuntimeError(
+                  "Cannot find generator: "+step_name
+              )
+
+          generate(
+              "build.yml",
+              "Generate Modern Armor 0.2.0"
+          )
+
+          generate(
+              "update030.yml",
+              "Generate Modern Armor 0.3.0"
+          )
+
+          generate(
+              "update031.yml",
+              "Generate Modern Armor 0.3.1"
+          )
+
+          print("All previous versions restored")
+          PY
+
+      - name: Generate Modern Armor 0.3.2
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          import textwrap
+          import random
+
+          root = Path("ModernArmor")
+
+          java = root / "src/main/java/com/modernarmor"
+
+          client = java / "client"
+
+          res = root / "src/main/resources"
+
+          assets = res / "assets/modernarmor"
+
+          tank = java / "LeopardEntity.java"
+
+          renderer = client / "LeopardRenderer.java"
+
+          controls = client / "TankControls.java"
+
+          def read(path):
+
+              return Path(path).read_text(
+                  encoding="utf-8"
+              )
+
+          def write(path,content):
+
+              path = Path(path)
+
+              path.parent.mkdir(
+                  parents=True,
+                  exist_ok=True
+              )
+
+              path.write_text(
+                  textwrap.dedent(content).strip()+"\n",
+                  encoding="utf-8"
+              )
+
+              print("Updated:",path)
+
+          def replace(path,old,new):
+
+              data = read(path)
+
+              if old not in data:
+
+                  raise RuntimeError(
+                      "Missing code in "
+                      +str(path)
+                      +": "
+                      +old
+                  )
+
+              write(
+                  path,
+                  data.replace(old,new)
+              )
+
+          def append_class(path,content):
+
+              data = read(path).rstrip()
+
+              if not data.endswith("}"):
+
+                  raise RuntimeError(
+                      "Invalid Java file: "+str(path)
+                  )
+
+              write(
+                  path,
+                  data[:-1]+"\n"+content+"\n}"
+              )
+
+          # =====================================
+          # VERSION
+          # =====================================
+
+          replace(
+              root / "gradle.properties",
+              "mod_version=0.3.1",
+              "mod_version=0.3.2"
+          )
+
+          replace(
+              res / "META-INF/neoforge.mods.toml",
+              'version="0.3.1"',
+              'version="0.3.2"'
+          )
+
+          replace(
+              java / "ModernArmor.java",
+              "Modern Armor 0.3.1 loaded!",
+              "Modern Armor 0.3.2 loaded!"
+          )
+
+          # =====================================
+          # CAMERA SYSTEM
+          # =====================================
+
+          replace(
+              controls,
+              "private static boolean scope = false;",
+              """
+              private static boolean scope = false;
+
+              private static boolean lastC = false;
+
+              private static LeopardEntity activeTank;
+
+              private static net.minecraft.client.CameraType
+                  previousCamera;
+
+              private static float opticalYaw = 0F;
+
+              private static float opticalPitch = 0F;
+              """
+          )
+
+          append_class(controls, """
+              private static void setOptics(
+                  boolean enabled
+              ) {
+
+                  Minecraft mc = Minecraft.getInstance();
+
+                  LeopardEntity vehicle = tank();
+
+                  if (vehicle == null || mc.player == null) {
+                      return;
+                  }
+
+                  scope = enabled
+                      && vehicle.canOperate(mc.player);
+
+                  zoomIndex = 0;
+                  smoothZoom = 1.0;
+
+                  if (scope) {
+
+                      opticalYaw =
+                          vehicle.getTurretYaw();
+
+                      opticalPitch =
+                          vehicle.getGunPitch();
+
+                      mc.player.setYRot(opticalYaw);
+                      mc.player.setXRot(opticalPitch);
+
+                      mc.options.setCameraType(
+                          net.minecraft.client.CameraType
+                              .FIRST_PERSON
+                      );
+
+                  } else {
+
+                      mc.options.setCameraType(
+                          net.minecraft.client.CameraType
+                              .THIRD_PERSON_BACK
+                      );
+                  }
+              }
+
+              private static void updateCamera(
+                  Minecraft mc,
+                  LeopardEntity vehicle
+              ) {
+
+                  if (vehicle == null) {
+
+                      if (activeTank != null
+                          && previousCamera != null) {
+
+                          mc.options.setCameraType(
+                              previousCamera
+                          );
+                      }
+
+                      activeTank = null;
+                      previousCamera = null;
+
+                      scope = false;
+
+                      zoomIndex = 0;
+                      smoothZoom = 1.0;
+
+                      lastC = false;
+
+                      return;
+                  }
+
+                  if (activeTank != vehicle) {
+
+                      if (activeTank == null) {
+
+                          previousCamera =
+                              mc.options.getCameraType();
+                      }
+
+                      activeTank = vehicle;
+
+                      setOptics(false);
+                  }
+
+                  if (scope
+                      && !vehicle.canOperate(mc.player)) {
+
+                      setOptics(false);
+                  }
+
+                  if (scope
+                      && !mc.options.getCameraType()
+                          .isFirstPerson()) {
+
+                      setOptics(false);
+                  }
+              }
+
+              private static void updateOpticalView(
+                  Minecraft mc
+              ) {
+
+                  if (!scope || mc.player == null) {
+                      return;
+                  }
+
+                  float requestedYaw =
+                      mc.player.getYRot();
+
+                  float requestedPitch =
+                      mc.player.getXRot();
+
+                  float difference =
+                      net.minecraft.util.Mth.wrapDegrees(
+                          requestedYaw-opticalYaw
+                      );
+
+                  float step =
+                      net.minecraft.util.Mth.clamp(
+                          difference,
+                          -5.0F,
+                          5.0F
+                      );
+
+                  opticalYaw += step;
+
+                  opticalPitch =
+                      net.minecraft.util.Mth.clamp(
+                          requestedPitch,
+                          -18.0F,
+                          10.0F
+                      );
+
+                  mc.player.setYRot(opticalYaw);
+                  mc.player.setXRot(opticalPitch);
+              }
+          """)
+
+          # =====================================
+          # CAMERA TICK
+          # =====================================
+
+          data = read(controls)
+
+          marker = "LeopardEntity vehicle = tank();"
+
+          index = data.index(marker)+len(marker)
+
+          data = data[:index]+"""
+
+                  updateCamera(mc,vehicle);
+
+          """+data[index:]
+
+          write(controls,data)
+
+          data = read(controls)
+
+          start = data.index(
+              "scope =",
+              data.index("if (vehicle == null) {",
+                  data.index("public static void tick("))
+          )
+
+          # Remove only the automatic 0.3.1 scope block.
+
+          import re
+
+          pattern = (
+              r"scope\s*=\s*"
+              r"vehicle\.canOperate\(mc\.player\)"
+              r"\s*&&\s*mc\.options\.getCameraType\(\)"
+              r"\s*\.isFirstPerson\(\);"
+          )
+
+          data,count = re.subn(
+              pattern,
+              "updateOpticalView(mc);",
+              data,
+              count=1
+          )
+
+          if count != 1:
+
+              raise RuntimeError(
+                  "Previous automatic scope block not found"
+              )
+
+          write(controls,data)
+
+          # =====================================
+          # C CAMERA KEY
+          # =====================================
+
+          replace(
+              controls,
+              "lastG = keyG;",
+              """
+              boolean keyC =
+                  GLFW.glfwGetKey(
+                      window,
+                      GLFW.GLFW_KEY_C
+                  ) == GLFW.GLFW_PRESS;
+
+              if (keyC
+                  && !lastC
+                  && vehicle.canOperate(mc.player)) {
+
+                  setOptics(!scope);
+              }
+
+              lastC = keyC;
+              lastG = keyG;
+              """
+          )
+
+          # =====================================
+          # RIGHT MOUSE BUTTON
+          # =====================================
+
+          data = read(controls)
+
+          start = data.index(
+              "@SubscribeEvent",
+              data.index("lastI = keyI;")
+          )
+
+          end = data.index(
+              "@SubscribeEvent",
+              start+20
+          )
+
+          mouse = """
+              @SubscribeEvent
+              public static void mouse(
+                  InputEvent.MouseButton.Pre event
+              ) {
+
+                  Minecraft mc = Minecraft.getInstance();
+
+                  LeopardEntity vehicle = tank();
+
+                  if (vehicle == null
+                      || mc.screen != null
+                      || mc.player == null) {
+                      return;
+                  }
+
+                  if (!vehicle.canOperate(mc.player)) {
+                      return;
+                  }
+
+                  if (event.getButton()
+                      == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
+
+                      event.setCanceled(true);
+
+                      if (event.getAction()
+                          == GLFW.GLFW_PRESS) {
+
+                          setOptics(!scope);
+                      }
+
+                      return;
+                  }
+
+                  if (event.getButton()
+                      == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+
+                      event.setCanceled(true);
+
+                      if (event.getAction()
+                          == GLFW.GLFW_PRESS) {
+
+                          send(0);
+                      }
+                  }
+              }
+
+          """
+
+          data = data[:start]+mouse+data[end:]
+
+          write(controls,data)
+
+          # =====================================
+          # HUD VERSION
+          # =====================================
+
+          replace(
+              controls,
+              "0.3.1",
+              "0.3.2"
+          )
+
+          # =====================================
+          # NEW THIRD PERSON HUD
+          # =====================================
+
+          data = read(controls)
+
+          hudStart = data.index(
+              "public static void hud("
+          )
+
+          start = data.index(
+              "if (!scope) {",
+              hudStart
+          )
+
+          end = data.index(
+              "int side = Math.max(",
+              start
+          )
+
+          externalHud = """
+                  if (!scope) {
+
+                      int panelColor = 0xD509120F;
+
+                      int panelBorder = 0xFF52695A;
+
+                      g.fill(
+                          7,h-101,
+                          160,h-40,
+                          panelColor
+                      );
+
+                      g.fill(
+                          7,h-101,
+                          160,h-100,
+                          panelBorder
+                      );
+
+                      g.drawString(
+                          mc.font,
+                          "LEOPARD 2A6",
+                          13,h-96,
+                          green
+                      );
+
+                      g.drawString(
+                          mc.font,
+                          "HP: "+hp+"%",
+                          13,h-83,
+                          pale
+                      );
+
+                      g.fill(
+                          13,h-71,
+                          151,h-66,
+                          0xFF272C29
+                      );
+
+                      int width = Math.round(
+                          Math.max(
+                              0F,
+                              Math.min(
+                                  1F,
+                                  hp/100F
+                              )
+                          )*138F
+                      );
+
+                      g.fill(
+                          13,h-71,
+                          13+width,h-66,
+                          hp>50
+                              ? green
+                              : hp>25
+                                  ? yellow
+                                  : red
+                      );
+
+                      g.drawString(
+                          mc.font,
+                          speed+" км/ч",
+                          13,h-60,
+                          pale
+                      );
+
+                      g.drawString(
+                          mc.font,
+                          ammunition+": "+count,
+                          80,h-60,
+                          yellow
+                      );
+
+                      g.fill(
+                          w-144,h-87,
+                          w-7,h-40,
+                          panelColor
+                      );
+
+                      g.drawString(
+                          mc.font,
+                          gunner
+                              ? "ПКМ / C: прицел"
+                              : "Экипаж",
+                          w-138,h-81,
+                          green
+                      );
+
+                      g.drawString(
+                          mc.font,
+                          "I: Боекомплект",
+                          w-138,h-68,
+                          pale
+                      );
+
+                      if (reload>0) {
+
+                          String time =
+                              String.format(
+                                  java.util.Locale.ROOT,
+                                  "%.1f",
+                                  reload/20.0
+                              );
+
+                          g.drawString(
+                              mc.font,
+                              "Зарядка: "+time,
+                              w-138,h-55,
+                              yellow
+                          );
+
+                      } else {
+
+                          g.drawString(
+                              mc.font,
+                              "0.3.2",
+                              w-138,h-55,
+                              pale
+                          );
+                      }
+
+                      if (w>=400) {
+
+                          drawVehicleIndicator(
+                              g,
+                              vehicle,
+                              w-48,
+                              h-132
+                          );
+                      }
+
+                      return;
+                  }
+
+          """
+
+          data = data[:start]+externalHud+data[end:]
+
+          write(controls,data)
+
+          # =====================================
+          # VEHICLE DIRECTION INDICATOR
+          # =====================================
+
+          append_class(controls, """
+              private static void drawVehicleIndicator(
+                  GuiGraphics g,
+                  LeopardEntity vehicle,
+                  int x,
+                  int y
+              ) {
+
+                  g.fill(
+                      x-28,y-28,
+                      x+29,y+29,
+                      0xC0071010
+                  );
+
+                  g.fill(
+                      x-12,y-18,
+                      x+13,y+19,
+                      0xFF405744
+                  );
+
+                  g.fill(
+                      x-16,y-17,
+                      x-12,y+18,
+                      0xFF7D887E
+                  );
+
+                  g.fill(
+                      x+13,y-17,
+                      x+17,y+18,
+                      0xFF7D887E
+                  );
+
+                  g.fill(
+                      x-8,y-8,
+                      x+9,y+9,
+                      0xFF78916E
+                  );
+
+                  g.fill(
+                      x-3,y-23,
+                      x+4,y-20,
+                      0xFF87FF92
+                  );
+
+                  double rotation =
+                      Math.toRadians(
+                          vehicle.getTurretYaw()
+                          -vehicle.getYRot()
+                      );
+
+                  for (int i=0;i<=23;i++) {
+
+                      int px = x+(int)Math.round(
+                          Math.sin(rotation)*i
+                      );
+
+                      int py = y-(int)Math.round(
+                          Math.cos(rotation)*i
+                      );
+
+                      g.fill(
+                          px-1,py-1,
+                          px+2,py+2,
+                          0xFFE8D584
+                      );
+                  }
+
+                  g.fill(
+                      x-2,y-2,
+                      x+3,y+3,
+                      0xFFFFFFFF
+                  );
+              }
+          """)
+
+          # =====================================
+          # TURRET ROTATION
+          # =====================================
+
+          data = read(tank)
+
+          start = data.index(
+              "public float getTurretYaw()"
+          )
+
+          end = data.index(
+              "private final SimpleContainer ammoStorage",
+              start
+          )
+
+          turret = """
+              private float visualTurretYaw;
+
+              private float visualGunPitch;
+
+              private boolean turretInitialized;
+
+              public float getTurretYaw() {
+                  return visualTurretYaw;
+              }
+
+              public float getGunPitch() {
+                  return visualGunPitch;
+              }
+
+              private void updateVisualTurret() {
+
+                  if (!turretInitialized) {
+
+                      visualTurretYaw = getYRot();
+
+                      visualGunPitch = 0F;
+
+                      turretInitialized = true;
+                  }
+
+                  float targetYaw = getYRot();
+
+                  float targetPitch = 0F;
+
+                  if (!getPassengers().isEmpty()) {
+
+                      int index =
+                          getPassengers().size()>1
+                              ? 1 : 0;
+
+                      Entity operator =
+                          getPassengers().get(index);
+
+                      targetYaw =
+                          operator.getYRot();
+
+                      targetPitch =
+                          net.minecraft.util.Mth.clamp(
+                              operator.getXRot(),
+                              -18F,
+                              10F
+                          );
+                  }
+
+                  float difference =
+                      net.minecraft.util.Mth.wrapDegrees(
+                          targetYaw-visualTurretYaw
+                      );
+
+                  visualTurretYaw +=
+                      net.minecraft.util.Mth.clamp(
+                          difference,
+                          -5F,
+                          5F
+                      );
+
+                  visualGunPitch +=
+                      net.minecraft.util.Mth.clamp(
+                          targetPitch-visualGunPitch,
+                          -2F,
+                          2F
+                      );
+              }
+
+          """
+
+          data = data[:start]+turret+data[end:]
+
+          write(tank,data)
+
+          replace(
+              tank,
+              "super.tick();",
+              """
+              super.tick();
+
+              updateVisualTurret();
+
+              updateVehicleParticles();
+              """
+          )
+
+          # =====================================
+          # DUST AND EXHAUST
+          # =====================================
+
+          append_class(tank, """
+              private void updateVehicleParticles() {
+
+                  if (!level().isClientSide
+                      || getPassengers().isEmpty()) {
+                      return;
+                  }
+
+                  double speed =
+                      getDeltaMovement()
+                          .horizontalDistance();
+
+                  float angle =
+                      (float)Math.toRadians(-getYRot());
+
+                  if (tickCount%5==0) {
+
+                      Vec3 exhaust =
+                          new Vec3(
+                              0.9,
+                              1.25,
+                              -2.35
+                          ).yRot(angle);
+
+                      level().addParticle(
+                          ParticleTypes.SMOKE,
+                          getX()+exhaust.x,
+                          getY()+exhaust.y,
+                          getZ()+exhaust.z,
+                          0.0,
+                          0.035,
+                          0.0
+                      );
+                  }
+
+                  if (speed<0.05
+                      || !onGround()
+                      || isInWater()
+                      || tickCount%3!=0) {
+                      return;
+                  }
+
+                  for (int side=-1;side<=1;side+=2) {
+
+                      Vec3 offset =
+                          new Vec3(
+                              side*1.2,
+                              0.15,
+                              -1.8
+                          ).yRot(angle);
+
+                      level().addParticle(
+                          ParticleTypes.POOF,
+                          getX()+offset.x,
+                          getY()+offset.y,
+                          getZ()+offset.z,
+                          0.0,
+                          0.025,
+                          0.0
+                      );
+                  }
+              }
+          """)
+
+          # =====================================
+          # ANIMATED TRACKS
+          # =====================================
+
+          replace(
+              renderer,
+              "private final ModelPart gun;",
+              """
+              private final ModelPart gun;
+
+              private final ModelPart[][] treads =
+                  new ModelPart[2][16];
+
+              private final ModelPart[][] hubs =
+                  new ModelPart[2][7];
+              """
+          )
+
+          replace(
+              renderer,
+              'gun = turret.getChild("gun");',
+              """
+              gun = turret.getChild("gun");
+
+              for (int side=0;side<2;side++) {
+
+                  for (int i=0;i<16;i++) {
+
+                      treads[side][i] =
+                          model.getChild(
+                              "side_"+side+"_tread_"+i
+                          );
+                  }
+
+                  for (int i=0;i<7;i++) {
+
+                      hubs[side][i] =
+                          model.getChild(
+                              "side_"+side+"_hub_"+i
+                          );
+                  }
+              }
+              """
+          )
+
+          # Rotate around each hub's own center
+          # instead of the full model origin.
+
+          data = read(renderer)
+
+          pattern = (
+              r'box\(root,\s*"side_(\d)_hub_(\d+)",'
+              r'\s*0,\s*384,\s*'
+              r'(-?[\d.]+)F,\s*'
+              r'(-?[\d.]+)F,\s*'
+              r'(-?[\d.]+)F,\s*'
+              r'2F,\s*5F,\s*4F\);'
+          )
+
+          def hub(match):
+
+              side = match.group(1)
+              index = match.group(2)
+
+              x = float(match.group(3))+1
+              y = float(match.group(4))+2.5
+              z = float(match.group(5))+2
+
+              return f"""
+              root.addOrReplaceChild(
+                  "side_{side}_hub_{index}",
+
+                  CubeListBuilder.create()
+                      .texOffs(0,384)
+                      .addBox(
+                          -1F,-2.5F,-2F,
+                          2F,5F,4F
+                      ),
+
+                  PartPose.offset(
+                      {x}F,{y}F,{z}F
+                  )
+              );
+              """
+
+          data,count = re.subn(
+              pattern,
+              hub,
+              data
+          )
+
+          if count!=14:
+              raise RuntimeError(
+                  "Expected 14 wheel hubs, found "
+                  +str(count)
+              )
+
+          write(renderer,data)
+
+          # =====================================
+          # VEHICLE ANIMATION STATE
+          # =====================================
+
+          append_class(tank, """
+              private float animationDistance;
+
+              public float getAnimationDistance() {
+                  return animationDistance;
+              }
+
+              private void updateTrackAnimation() {
+
+                  Vec3 forward =
+                      Vec3.directionFromRotation(
+                          0F,
+                          getYRot()
+                      );
+
+                  double movement =
+                      getDeltaMovement().dot(forward);
+
+                  animationDistance +=
+                      (float)(movement*16.0);
+
+                  if (Math.abs(animationDistance)
+                      > 100000F) {
+
+                      animationDistance = 0F;
+                  }
+              }
+          """)
+
+          replace(
+              tank,
+              "updateVisualTurret();",
+              """
+              updateVisualTurret();
+
+              updateTrackAnimation();
+              """
+          )
+
+          replace(
+              renderer,
+              "VertexConsumer consumer =",
+              """
+              float distance =
+                  entity.getAnimationDistance();
+
+              float trackOffset =
+                  distance%4.3F;
+
+              if (trackOffset<0F) {
+                  trackOffset+=4.3F;
+              }
+
+              for (int side=0;side<2;side++) {
+
+                  for (int i=0;i<16;i++) {
+
+                      treads[side][i].z =
+                          trackOffset;
+                  }
+
+                  for (int i=0;i<7;i++) {
+
+                      hubs[side][i].xRot =
+                          distance/4.5F;
+                  }
+              }
+
+              float reload =
+                  entity.getReloadTicks();
+
+              float recoil = 0F;
+
+              if (reload>68F) {
+
+                  float progress =
+                      (80F-reload)/12F;
+
+                  recoil =
+                      (float)Math.sin(
+                          progress*Math.PI
+                      )*3.5F;
+              }
+
+              gun.z = -15F+recoil;
+
+              VertexConsumer consumer =
+              """
+          )
+
+          # =====================================
+          # ADD MORE MODEL DETAILS
+          # =====================================
+
+          parts = []
+
+          def box(parent,name,u,v,x,y,z,w,h,d):
+
+              parts.append(
+                  f'box({parent},"{name}",'
+                  f'{u},{v},'
+                  f'{x}F,{y}F,{z}F,'
+                  f'{w}F,{h}F,{d}F);'
+              )
+
+          for side in range(2):
+
+              x = -23 if side==0 else 19
+
+              box(
+                  "root",
+                  "front_fender_"+str(side),
+                  0,120,
+                  x,15,-39,
+                  4,2,12
+              )
+
+              box(
+                  "root",
+                  "rear_fender_"+str(side),
+                  30,120,
+                  x,15,28,
+                  4,2,12
+              )
+
+              lightX = -19 if side==0 else 14
+
+              box(
+                  "root",
+                  "headlight_trim_"+str(side),
+                  0,384,
+                  lightX-0.5,20,-42.5,
+                  6,0.7,3
+              )
+
+              for i in range(4):
+
+                  box(
+                      "root",
+                      f"side_grip_{side}_{i}",
+                      0,384,
+                      -22 if side==0 else 20,
+                      21,
+                      -25+i*12,
+                      2,1,4
+                  )
+
+          for i in range(6):
+
+              box(
+                  "turret",
+                  "rear_cage_"+str(i),
+                  0,384,
+                  -14+i*5.5,
+                  6,31.5,
+                  0.6,7,0.6
+              )
+
+          box(
+              "turret",
+              "rear_cage_top",
+              0,384,
+              -14,13,31.5,
+              29,0.8,0.8
+          )
+
+          box(
+              "turret",
+              "rear_cage_bottom",
+              0,384,
+              -14,6,31.5,
+              29,0.8,0.8
+          )
+
+          box(
+              "root",
+              "rear_hitch",
+              0,384,
+              -3,7,39,
+              6,3,4
+          )
+
+          replace(
+              renderer,
+              "return LayerDefinition.create(",
+              "\n".join(parts)
+              +"\nreturn LayerDefinition.create("
+          )
+
+          # =====================================
+          # TEXTURE WEATHERING
+          # =====================================
+
+          path = (
+              assets
+              / "textures/entity/leopard_2a6.png"
+          )
+
+          image = Image.open(path).convert("RGBA")
+
+          random.seed(3206)
+
+          for i in range(400):
+
+              x = random.randint(0,250)
+
+              y = random.randint(0,249)
+
+              length = random.randint(1,4)
+
+              for j in range(length):
+
+                  r,g,b,a = image.getpixel(
+                      (x+j,y)
+                  )
+
+                  amount = random.randint(5,18)
+
+                  image.putpixel(
+                      (x+j,y),
+                      (
+                          min(255,r+amount),
+                          min(255,g+amount),
+                          min(255,b+amount),
+                          a
+                      )
+                  )
+
+          for i in range(1000):
+
+              x = random.randint(0,255)
+
+              y = random.randint(256,383)
+
+              r,g,b,a = image.getpixel((x,y))
+
+              image.putpixel(
+                  (x,y),
+                  (
+                      min(255,r+12),
+                      min(255,g+7),
+                      min(255,b+3),
+                      a
+                  )
+              )
+
+          image.save(path)
+
+          print("====================================")
+          print("MODERN ARMOR 0.3.2")
+          print("CAMERA SYSTEM UPDATED")
+          print("OPTICAL VIEW LIMITS ADDED")
+          print("TRACK ANIMATION ADDED")
+          print("WHEEL HUB ANIMATION ADDED")
+          print("VISUAL RECOIL ADDED")
+          print("DUST AND EXHAUST ADDED")
+          print("ADDITIONAL PARTS:",len(parts))
+          print("====================================")
+          PY
+
+      - name: Upload source code
+        uses: actions/upload-artifact@v4
+        with:
+          name: ModernArmor-0.3.2-Source
+          path: ModernArmor/
+
+      - name: Upload assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: ModernArmor-0.3.2-Assets
+          path: ModernArmor/src/main/resources/assets/modernarmor/
+
+      - name: Build Modern Armor 0.3.2
+        working-directory: ModernArmor
+        run: |
+          gradle build --no-daemon --stacktrace
+
+      - name: Upload finished JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: ModernArmor-0.3.2-NeoForge-1.21.1
+          path: ModernArmor/build/libs/*.jar
+          if-no-files-found: error
